@@ -1,0 +1,15 @@
+# Reference copy. The LIVE unit is at ~/.config/systemd/user/claude-pocket.service
+# Install:  cp this to ~/.config/systemd/user/ ; systemctl --user daemon-reload
+#           systemctl --user enable --now claude-pocket.service ; loginctl enable-linger ibrahim
+[Unit]
+Description=Pocket Claude — mobile chat front-end to Claude Code (uvicorn on 127.0.0.1:7682)
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/home/ibrahim/projects/remote-claude/pocket/run-pocket.sh
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=default.target

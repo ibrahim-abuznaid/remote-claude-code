@@ -1,0 +1,483 @@
+/* Pocket Claude — client */
+(() => {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const api = async (path, opts = {}) => {
+    const r = await fetch(path, { credentials: "same-origin", ...opts });
+    if (r.status === 401) { location.href = "/login"; throw new Error("unauth"); }
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
+    return r.headers.get("content-type")?.includes("json") ? r.json() : r;
+  };
+
+  const QUICK = [
+    "What changed since the last commit?",
+    "Summarize this project",
+    "Run the tests and report results",
+    "What should I work on next?",
+  ];
+
+  const state = {
+    projects: [], project: null, convs: [], convId: null,
+    ws: null, running: false, attachments: [], turn: null,
+  };
+
+  // ---------- utilities ----------
+  const esc = (s) => s.replace(/[&<>"']/g, (c) =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+  function formatMd(raw) {
+    // minimal, safe: escape then add code blocks / inline code / bold
+    let parts = raw.split(/```/);
+    let out = "";
+    parts.forEach((p, i) => {
+      if (i % 2 === 1) {
+        const nl = p.indexOf("\n");
+        const body = nl >= 0 ? p.slice(nl + 1) : p;
+        out += `<pre class="codeblock">${esc(body)}</pre>`;
+      } else {
+        let t = esc(p)
+          .replace(/`([^`]+)`/g, "<code>$1</code>")
+          .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+        out += t;
+      }
+    });
+    return out;
+  }
+
+  const elem = (tag, cls, html) => {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (html != null) e.innerHTML = html;
+    return e;
+  };
+
+  let toastTimer;
+  function toast(msg) {
+    let t = $("toast"); if (!t) { t = elem("div", "toast"); t.id = "toast"; document.body.appendChild(t); }
+    t.textContent = msg; t.style.display = "block";
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => (t.style.display = "none"), 2600);
+  }
+
+  const chat = $("chat");
+  const atBottom = () => chat.scrollHeight - chat.scrollTop - chat.clientHeight < 120;
+  function scrollDown(force) { if (force || atBottom()) chat.scrollTop = chat.scrollHeight; }
+
+  // ---------- tool cards ----------
+  const TOOL_CLASS = { Bash: "bash", Edit: "edit", Write: "write", MultiEdit: "edit",
+    Read: "read", Grep: "grep", Glob: "glob" };
+
+  function toolSummary(name, input) {
+    input = input || {};
+    if (name === "Bash") return input.command || "";
+    if (name === "Read" || name === "Edit" || name === "Write" || name === "MultiEdit")
+      return input.file_path || "";
+    if (name === "Grep") return input.pattern || "";
+    if (name === "Glob") return input.pattern || "";
+    if (name === "TodoWrite") return "update todos";
+    try { return JSON.stringify(input).slice(0, 80); } catch { return ""; }
+  }
+
+  function toolBodyHtml(name, input) {
+    input = input || {};
+    let h = "";
+    if (name === "Bash") {
+      h += `<div class="label">command</div><pre>${esc(input.command || "")}</pre>`;
+    } else if (name === "Edit") {
+      h += `<div class="label">${esc(input.file_path || "")}</div><pre>`;
+      h += `<span class="diff-del">- ${esc((input.old_string || "").slice(0, 1200))}</span>\n`;
+      h += `<span class="diff-add">+ ${esc((input.new_string || "").slice(0, 1200))}</span></pre>`;
+    } else if (name === "Write") {
+      h += `<div class="label">${esc(input.file_path || "")}</div><pre>${esc((input.content || "").slice(0, 1600))}</pre>`;
+    } else {
+      h += `<div class="label">input</div><pre>${esc(JSON.stringify(input, null, 1).slice(0, 1400))}</pre>`;
+    }
+    return h;
+  }
+
+  function addToolCard(parent, ev) {
+    const cls = TOOL_CLASS[ev.name] || "";
+    const card = elem("div", `tool ${cls}`);
+    const head = elem("div", "tool-head",
+      `<span class="tname">${esc(ev.name)}</span><span class="tsum">${esc(toolSummary(ev.name, ev.input))}</span><span class="tchev">▸</span>`);
+    const body = elem("div", "tool-body", toolBodyHtml(ev.name, ev.input));
+    head.addEventListener("click", () => card.classList.toggle("open"));
+    card.appendChild(head); card.appendChild(body);
+    parent.appendChild(card);
+    return card;
+  }
+
+  function fillToolResult(card, ev) {
+    if (!card) return;
+    if (ev.is_error) card.classList.add("err");
+    const body = card.querySelector(".tool-body");
+    const out = elem("div");
+    out.innerHTML = `<div class="label">${ev.is_error ? "error" : "result"}</div><pre>${esc((ev.content || "").slice(0, 4000))}</pre>`;
+    body.appendChild(out);
+  }
+
+  // ---------- message rendering ----------
+  function userBubble(text, images) {
+    const m = elem("div", "msg user");
+    if (images && images.length) {
+      const row = elem("div", "msg-imgs");
+      images.forEach((u) => { const i = elem("img"); i.src = u; row.appendChild(i); });
+      m.appendChild(row);
+    }
+    if (text) m.appendChild(elem("div", "bubble", esc(text)));
+    chat.appendChild(m); scrollDown(true);
+  }
+
+  function notice(text, kind) {
+    chat.appendChild(elem("div", `notice ${kind || ""}`, esc(text)));
+    scrollDown();
+  }
+
+  // a fresh assistant turn container holding text bubble + tool cards in order
+  function newTurn() {
+    const wrap = elem("div", "msg assistant");
+    chat.appendChild(wrap);
+    return { wrap, bubble: null, raw: "", tools: {}, lastBlock: null };
+  }
+  function ensureTurn() { if (!state.turn) state.turn = newTurn(); return state.turn; }
+  function ensureBubble(t) {
+    if (!t.bubble) { t.bubble = elem("div", "bubble streaming"); t.wrap.appendChild(t.bubble); }
+    return t.bubble;
+  }
+
+  function handleEvent(ev) {
+    switch (ev.type) {
+      case "text": {
+        const t = ensureTurn(); const b = ensureBubble(t);
+        t.raw += ev.delta; b.innerHTML = formatMd(t.raw); b.classList.add("streaming");
+        scrollDown(); break;
+      }
+      case "thinking": {
+        const t = ensureTurn();
+        if (!t.think) { t.think = elem("div", "thinking"); t.wrap.appendChild(t.think); }
+        t.think.textContent += ev.delta; scrollDown(); break;
+      }
+      case "tool_use": {
+        const t = ensureTurn();
+        if (t.bubble) t.bubble.classList.remove("streaming");
+        t.tools[ev.id] = addToolCard(t.wrap, ev); scrollDown(); break;
+      }
+      case "tool_result": {
+        const t = ensureTurn(); fillToolResult(t.tools[ev.tool_use_id], ev); scrollDown(); break;
+      }
+      case "blocked": notice(`⛔ ${ev.reason}`, "blocked"); break;
+      case "compact": notice("📦 context auto-compacted", "compact"); break;
+      case "context": updateCtx(ev); break;
+      case "title": updateConvTitle(state.convId, ev.title); break;
+      case "result": break;
+      case "status":
+        if (ev.state === "running") setRunning(true);
+        else setRunning(false);
+        if (ev.state === "stopped") notice("■ stopped", "");
+        if (ev.state === "error") {/* error event already shown */}
+        break;
+      case "error": notice(`⚠️ ${ev.message}`, "blocked"); break;
+      case "done":
+        if (state.turn && state.turn.bubble) state.turn.bubble.classList.remove("streaming");
+        state.turn = null; setRunning(false); loadConvs(); break;
+    }
+  }
+
+  // ---------- context meter ----------
+  function updateCtx(ev) {
+    const pct = Math.max(0, Math.min(100, Math.round(ev.percentage || 0)));
+    $("ctx-fg").style.strokeDashoffset = String(100 - pct);
+    $("ctx-pct").textContent = pct + "%";
+    const fg = $("ctx-fg");
+    fg.style.stroke = pct > 85 ? "var(--err)" : pct > 65 ? "var(--warn)" : "var(--accent)";
+  }
+
+  // ---------- running state ----------
+  function setRunning(on) {
+    state.running = on;
+    $("send-btn").hidden = on; $("stop-btn").hidden = !on;
+  }
+
+  // ---------- websocket ----------
+  function wsUrl(id) {
+    return `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/${id}`;
+  }
+  function connectWs(id) {
+    if (state.ws) { try { state.ws.close(); } catch {} state.ws = null; }
+    const ws = new WebSocket(wsUrl(id));
+    state.ws = ws;
+    ws.onopen = () => { if (state.turn) { /* reconnect: rebuild from server */ state.turn.wrap.remove(); state.turn = null; } };
+    ws.onmessage = (e) => { try { handleEvent(JSON.parse(e.data)); } catch {} };
+    ws.onclose = () => { if (state.convId === id && !document.hidden) setTimeout(() => { if (state.convId === id) connectWs(id); }, 1500); };
+  }
+
+  // ---------- conversations ----------
+  async function loadConvs() {
+    const { conversations } = await api(`/api/conversations?project=${encodeURIComponent(state.project.path)}`);
+    state.convs = conversations;
+    renderConvList();
+  }
+  function renderConvList() {
+    const ul = $("conv-list"); ul.innerHTML = "";
+    state.convs.forEach((c) => {
+      const li = elem("li", "conv-item" + (c.id === state.convId ? " active" : ""));
+      li.innerHTML = `<span class="ct">${esc(c.title || "New chat")}</span><span class="cx">✕</span>`;
+      li.querySelector(".ct").addEventListener("click", () => { openConv(c.id); closeDrawer(); });
+      li.querySelector(".cx").addEventListener("click", async (e) => {
+        e.stopPropagation();
+        await api(`/api/conversations/${c.id}`, { method: "DELETE" });
+        if (c.id === state.convId) { state.convId = null; }
+        await loadConvs();
+        if (!state.convId) newConv();
+      });
+      ul.appendChild(li);
+    });
+  }
+  function updateConvTitle(id, title) {
+    const c = state.convs.find((x) => x.id === id); if (c) { c.title = title; renderConvList(); }
+  }
+
+  async function openConv(id) {
+    state.convId = id; state.turn = null; chat.innerHTML = "";
+    const { conversation, messages, active } = await api(`/api/conversations/${id}/messages`);
+    messages.forEach((m) => {
+      if (m.role === "user") userBubble(m.content, (m.meta && m.meta.images) || []);
+      else if (m.role === "assistant") renderHistoryAssistant(m);
+    });
+    renderQuick();
+    renderConvList();
+    setRunning(active);
+    connectWs(id);
+    scrollDown(true);
+  }
+
+  function renderHistoryAssistant(m) {
+    const t = newTurn();
+    if (m.content) { t.bubble = elem("div", "bubble", formatMd(m.content)); t.wrap.appendChild(t.bubble); }
+    const events = (m.meta && m.meta.events) || [];
+    const tools = {};
+    events.forEach((ev) => {
+      if (ev.type === "tool_use") tools[ev.id] = addToolCard(t.wrap, ev);
+      else if (ev.type === "tool_result") fillToolResult(tools[ev.tool_use_id], ev);
+      else if (ev.type === "compact") t.wrap.appendChild(elem("div", "notice compact", "📦 context auto-compacted"));
+    });
+  }
+
+  async function newConv() {
+    const { conversation } = await api("/api/conversations", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ project_path: state.project.path }),
+    });
+    await loadConvs();
+    openConv(conversation.id);
+  }
+
+  function renderQuick() {
+    const q = $("quick"); q.innerHTML = "";
+    const hasMsgs = chat.querySelector(".msg");
+    if (hasMsgs) return;
+    chat.appendChild(elem("div", "empty",
+      `<span class="big">◐</span>Ask Claude to work in <b>${esc(state.project.name)}</b>.<br>It runs autonomously on your machine.`));
+    QUICK.forEach((text) => {
+      const c = elem("button", "chip", esc(text));
+      c.addEventListener("click", () => { $("prompt").value = text; send(); });
+      q.appendChild(c);
+    });
+  }
+
+  // ---------- projects ----------
+  function fillProjectSelect() {
+    const sel = $("proj-select"); sel.innerHTML = "";
+    state.projects.forEach((p) => {
+      const o = elem("option"); o.value = p.path;
+      o.textContent = p.name + (p.branch ? ` (${p.branch})` : "");
+      sel.appendChild(o);
+    });
+    if (state.project) sel.value = state.project.path;
+  }
+  async function loadProjects() {
+    const { projects } = await api("/api/projects");
+    state.projects = projects;
+    if (!state.project) state.project = projects[0];
+    fillProjectSelect();
+    $("proj-select").onchange = (e) => switchProject(e.target.value);
+    setProjectBar();
+  }
+
+  // ---------- folder browser ----------
+  async function openFolderBrowser(start) {
+    openModal("📁 Open folder", '<div id="fb"></div>');
+    await renderBrowser(start);
+  }
+  async function renderBrowser(path) {
+    const data = await api(`/api/browse${path ? `?path=${encodeURIComponent(path)}` : ""}`);
+    const fb = $("fb"); if (!fb) return;
+    fb.innerHTML = "";
+    fb.appendChild(elem("div", "fb-path", esc(data.path)));
+    const list = elem("div", "fb-list");
+    if (data.parent) {
+      const up = elem("div", "fb-row fb-up", "⬆&nbsp;&nbsp; ..");
+      up.addEventListener("click", () => renderBrowser(data.parent));
+      list.appendChild(up);
+    }
+    data.dirs.forEach((d) => {
+      const row = elem("div", "fb-row",
+        `📁 ${esc(d.name)} ${d.is_git ? '<span class="fb-git">git</span>' : ""}`);
+      row.addEventListener("click", () => renderBrowser(d.path));
+      list.appendChild(row);
+    });
+    if (!data.dirs.length) list.appendChild(elem("div", "fb-empty", "(no subfolders here)"));
+    fb.appendChild(list);
+    const use = elem("button", "fb-use", "✓ Use this folder");
+    use.addEventListener("click", () => selectFolder(data.path));
+    fb.appendChild(use);
+  }
+  async function selectFolder(path) {
+    const r = await api("/api/projects/select", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path }),
+    });
+    state.projects = r.projects;
+    state.project = r.projects.find((p) => p.path === r.selected) || state.project;
+    fillProjectSelect();
+    setProjectBar();
+    $("modal-scrim").hidden = true;
+    state.convId = null;
+    await loadConvs();
+    if (state.convs.length) openConv(state.convs[0].id); else newConv();
+    toast("Project → " + state.project.name);
+  }
+  function setProjectBar() {
+    $("proj-name").textContent = state.project.name;
+    $("proj-branch").textContent = state.project.branch || "";
+  }
+  async function switchProject(path) {
+    state.project = state.projects.find((p) => p.path === path) || state.project;
+    setProjectBar();
+    state.convId = null;
+    await loadConvs();
+    if (state.convs.length) openConv(state.convs[0].id); else newConv();
+    closeDrawer();
+  }
+
+  // ---------- sending ----------
+  async function send() {
+    const ta = $("prompt"); const text = ta.value.trim();
+    if ((!text && !state.attachments.length) || state.running || !state.convId) return;
+    const imgs = state.attachments.slice();
+    ta.value = ""; autoGrow();
+    const paths = imgs.map((a) => a.path);
+    const urls = imgs.map((a) => a.url);
+    state.attachments = []; renderAttachments();
+    $("quick").innerHTML = ""; const emp = chat.querySelector(".empty"); if (emp) emp.remove();
+    userBubble(text, urls);
+    state.turn = null; setRunning(true);
+    const payload = JSON.stringify({ type: "user", text, images: paths });
+    if (state.ws && state.ws.readyState === 1) state.ws.send(payload);
+    else { connectWs(state.convId); setTimeout(() => state.ws.send(payload), 400); }
+  }
+
+  // ---------- attachments ----------
+  function renderAttachments() {
+    const row = $("attach-row"); row.innerHTML = "";
+    state.attachments.forEach((a, i) => {
+      const c = elem("div", "attach-chip", `<img src="${a.url}"/><span class="x">✕</span>`);
+      c.querySelector(".x").addEventListener("click", () => { state.attachments.splice(i, 1); renderAttachments(); });
+      row.appendChild(c);
+    });
+  }
+  async function uploadFile(file) {
+    const fd = new FormData(); fd.append("file", file);
+    const res = await api("/api/upload", { method: "POST", body: fd });
+    state.attachments.push(res); renderAttachments(); toast("Image attached");
+  }
+
+  // ---------- push ----------
+  function urlB64ToUint8(b64) {
+    const pad = "=".repeat((4 - (b64.length % 4)) % 4);
+    const s = (b64 + pad).replace(/-/g, "+").replace(/_/g, "/");
+    const raw = atob(s); return Uint8Array.from([...raw].map((c) => c.charCodeAt(0)));
+  }
+  async function enablePush() {
+    if (!("serviceWorker" in navigator) || !("PushManager" in window)) return toast("Push not supported here");
+    const reg = await navigator.serviceWorker.ready;
+    const perm = await Notification.requestPermission();
+    if (perm !== "granted") return toast("Notifications denied");
+    const { key } = await api("/api/vapid-public-key");
+    const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlB64ToUint8(key) });
+    await api("/api/push/subscribe", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ subscription: sub.toJSON() }),
+    });
+    $("push-btn").classList.add("on"); $("push-btn").textContent = "🔔 Notifications on · test";
+    $("push-btn").onclick = () => api("/api/push/test", { method: "POST" }).then(() => toast("Test sent"));
+    toast("Notifications enabled");
+  }
+
+  // ---------- modal ----------
+  function openModal(title, html) {
+    $("modal-title").textContent = title; $("modal-body").innerHTML = html;
+    $("modal-scrim").hidden = false;
+  }
+  $("modal-close").onclick = () => ($("modal-scrim").hidden = true);
+  $("modal-scrim").addEventListener("click", (e) => { if (e.target.id === "modal-scrim") $("modal-scrim").hidden = true; });
+
+  async function showAudit() {
+    const { audit } = await api("/api/audit");
+    const rows = audit.map((a) => {
+      const d = new Date(a.created_at * 1000).toLocaleTimeString();
+      const inp = esc((a.tool_input || "").slice(0, 90));
+      return `<div class="audit-row"><span class="ad ${a.decision === "deny" ? "deny" : ""}">${a.decision}</span><span>${esc(a.tool_name || "")} · ${inp}<br><small style="color:var(--faint)">${d}${a.reason ? " · " + esc(a.reason) : ""}</small></span></div>`;
+    }).join("") || "<i style='color:var(--faint)'>No tool calls yet.</i>";
+    openModal("🛡 Audit log", rows);
+  }
+  async function showDigest() {
+    const { digest } = await api(`/api/digest?project=${encodeURIComponent(state.project.path)}`);
+    openModal("🗺 Project context (injected)", `<pre>${esc(digest)}</pre>`);
+  }
+
+  // ---------- drawer ----------
+  const drawer = $("drawer"), scrim = $("scrim");
+  function openDrawer() { drawer.classList.add("open"); scrim.hidden = false; }
+  function closeDrawer() { drawer.classList.remove("open"); scrim.hidden = true; }
+  $("menu-btn").onclick = openDrawer;
+  $("proj-btn").onclick = openDrawer;
+  scrim.onclick = closeDrawer;
+  $("new-chat").onclick = () => { newConv(); closeDrawer(); };
+  $("browse-btn").onclick = () => { closeDrawer(); openFolderBrowser(); };
+  $("audit-btn").onclick = () => { showAudit(); closeDrawer(); };
+  $("digest-btn").onclick = () => { showDigest(); closeDrawer(); };
+  $("push-btn").onclick = enablePush;
+  $("logout-btn").onclick = async () => { await api("/api/logout", { method: "POST" }); location.href = "/login"; };
+
+  // ---------- composer wiring ----------
+  const ta = $("prompt");
+  function autoGrow() { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 140) + "px"; }
+  ta.addEventListener("input", autoGrow);
+  ta.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey && !matchMedia("(pointer: coarse)").matches) { e.preventDefault(); send(); }
+  });
+  $("composer").addEventListener("submit", (e) => { e.preventDefault(); send(); });
+  $("stop-btn").onclick = () => { if (state.ws && state.ws.readyState === 1) state.ws.send(JSON.stringify({ type: "stop" })); };
+  $("attach-btn").onclick = () => $("file-input").click();
+  $("file-input").addEventListener("change", (e) => {
+    [...e.target.files].forEach(uploadFile); e.target.value = "";
+  });
+
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && state.convId && (!state.ws || state.ws.readyState > 1)) connectWs(state.convId);
+  });
+
+  // ---------- boot ----------
+  async function boot() {
+    if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+    await api("/api/me");
+    await loadProjects();
+    await loadConvs();
+    const params = new URLSearchParams(location.search);
+    const want = parseInt(params.get("c") || "", 10);
+    if (want && state.convs.find((c) => c.id === want)) openConv(want);
+    else if (state.convs.length) openConv(state.convs[0].id);
+    else newConv();
+  }
+  boot().catch((e) => console.error(e));
+})();

@@ -1,0 +1,63 @@
+# Pocket Claude
+
+A mobile-first **chat app** to your machine's Claude Code — a friendlier sibling to the
+ttyd terminal. Streaming chat, collapsible tool cards, cross-device session resume, a
+compact auto-refreshed project digest, push notifications, image upload, and a
+multi-project switcher. Runs **fully autonomously** (no approval prompts) behind a
+catastrophic-command safety net.
+
+## URLs
+- **App:** `https://claude-box.tail63be2c.ts.net:8443` (Funnel :8443 → 127.0.0.1:7682)
+- Terminal (unchanged): `https://claude-box.tail63be2c.ts.net` (:443 → 7681)
+- Login: password in `../.password` (same as the terminal).
+
+## Architecture
+```
+phone/PC PWA ──HTTPS──> Funnel :8443 ──> uvicorn 127.0.0.1:7682
+  └ WebSocket per turn ──> claude-agent-sdk ──> `claude` CLI (subscription OAuth)
+  └ Web Push when backgrounded                  cwd = selected project
+SQLite: conversations · messages · session_ids · audit · push subs
+```
+- **No API key / no token cost** — reuses the CLI's subscription OAuth (`~/.claude/.credentials.json`).
+- **Compact context:** a git+filesystem digest (~600-token cap) is injected via the
+  `claude_code` system-prompt preset's `append`; Claude reads files on demand, so the
+  context window stays lean. Live usage shown in the header ring.
+
+## Manage
+```bash
+systemctl --user status  claude-pocket.service   # health
+systemctl --user restart claude-pocket.service   # after code changes (no auto-reload)
+systemctl --user stop    claude-pocket.service   # turn off (keeps DB)
+journalctl --user -u claude-pocket.service -f    # logs
+tailscale funnel status                          # confirm :8443 is published
+sudo tailscale funnel --bg --https=8443 7682     # (re)publish the public edge
+sudo tailscale funnel --https=8443 off           # unpublish (terminal :443 unaffected)
+```
+
+## Files
+| Path | Purpose |
+|------|---------|
+| `server/app.py` | FastAPI: auth, REST, WebSocket, static serving |
+| `server/agent.py` | drives claude-agent-sdk; RunManager (decoupled runs + push) |
+| `server/digest.py` | compact LLM-free project digest |
+| `server/safety.py` | catastrophic-command denylist (the only block) |
+| `server/store.py` | SQLite persistence |
+| `server/auth.py` · `push.py` · `projects.py` · `config.py` | login, web-push, discovery, config |
+| `web/` | vanilla-JS PWA (no build step) |
+| `run-pocket.sh` · `claude-pocket.service` | launcher + systemd user unit |
+| `gen_icons.py` | regenerate PWA icons (stdlib only) |
+
+## Security notes
+The login password is the only gate to full machine control over a public endpoint.
+Mitigations baked in: catastrophic-command denylist + per-tool **audit log** + login
+**lockout** + **stop/kill** switch. Secrets (`.signing.key`, `.vapid.json`, `pocket.db`,
+`.password`) are gitignored. To rotate, stop the service, delete `.signing.key` (logs
+everyone out) and/or change `../.password`, restart.
+
+## Install from scratch
+```bash
+cd pocket && python3 -m venv .venv && ./.venv/bin/pip install -r requirements.txt
+cp claude-pocket.service ~/.config/systemd/user/ && systemctl --user daemon-reload
+systemctl --user enable --now claude-pocket.service && loginctl enable-linger ibrahim
+sudo tailscale funnel --bg --https=8443 7682
+```

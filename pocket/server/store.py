@@ -1,0 +1,237 @@
+"""SQLite persistence: conversations, messages, audit log, push subs, settings.
+
+Single-user, low-traffic — a module-level connection guarded by a lock with WAL
+mode is plenty and keeps calls fast enough to run inline on the event loop.
+"""
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+import time
+from typing import Any, Optional
+
+from . import config
+
+_lock = threading.Lock()
+_conn: Optional[sqlite3.Connection] = None
+
+
+def _connect() -> sqlite3.Connection:
+    global _conn
+    if _conn is None:
+        _conn = sqlite3.connect(config.DB_PATH, check_same_thread=False)
+        _conn.row_factory = sqlite3.Row
+        _conn.execute("PRAGMA journal_mode=WAL")
+        _conn.execute("PRAGMA foreign_keys=ON")
+    return _conn
+
+
+def init() -> None:
+    with _lock:
+        c = _connect()
+        c.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS conversations (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                project_path TEXT NOT NULL,
+                title TEXT NOT NULL DEFAULT 'New chat',
+                claude_session_id TEXT,
+                created_at REAL NOT NULL,
+                updated_at REAL NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS messages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                conversation_id INTEGER NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+                role TEXT NOT NULL,
+                content TEXT NOT NULL DEFAULT '',
+                meta TEXT,
+                created_at REAL NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS audit (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                conversation_id INTEGER,
+                tool_name TEXT,
+                tool_input TEXT,
+                decision TEXT,
+                reason TEXT,
+                created_at REAL NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS push_subs (
+                endpoint TEXT PRIMARY KEY,
+                p256dh TEXT NOT NULL,
+                auth TEXT NOT NULL,
+                created_at REAL NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS settings (
+                key TEXT PRIMARY KEY,
+                value TEXT
+            );
+            CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conversation_id);
+            CREATE INDEX IF NOT EXISTS idx_conv_project ON conversations(project_path);
+            """
+        )
+        c.commit()
+
+
+# --- conversations ---
+
+def create_conversation(project_path: str, title: str = "New chat") -> int:
+    now = time.time()
+    with _lock:
+        c = _connect()
+        cur = c.execute(
+            "INSERT INTO conversations(project_path,title,created_at,updated_at) VALUES(?,?,?,?)",
+            (project_path, title, now, now),
+        )
+        c.commit()
+        return cur.lastrowid
+
+
+def list_conversations(project_path: Optional[str] = None) -> list[dict]:
+    with _lock:
+        c = _connect()
+        if project_path:
+            rows = c.execute(
+                "SELECT * FROM conversations WHERE project_path=? ORDER BY updated_at DESC",
+                (project_path,),
+            ).fetchall()
+        else:
+            rows = c.execute(
+                "SELECT * FROM conversations ORDER BY updated_at DESC"
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def get_conversation(conv_id: int) -> Optional[dict]:
+    with _lock:
+        c = _connect()
+        row = c.execute("SELECT * FROM conversations WHERE id=?", (conv_id,)).fetchone()
+        return dict(row) if row else None
+
+
+def set_session_id(conv_id: int, session_id: str) -> None:
+    with _lock:
+        c = _connect()
+        c.execute(
+            "UPDATE conversations SET claude_session_id=?, updated_at=? WHERE id=?",
+            (session_id, time.time(), conv_id),
+        )
+        c.commit()
+
+
+def set_title(conv_id: int, title: str) -> None:
+    with _lock:
+        c = _connect()
+        c.execute("UPDATE conversations SET title=? WHERE id=?", (title, conv_id))
+        c.commit()
+
+
+def touch(conv_id: int) -> None:
+    with _lock:
+        c = _connect()
+        c.execute("UPDATE conversations SET updated_at=? WHERE id=?", (time.time(), conv_id))
+        c.commit()
+
+
+def delete_conversation(conv_id: int) -> None:
+    with _lock:
+        c = _connect()
+        c.execute("DELETE FROM conversations WHERE id=?", (conv_id,))
+        c.commit()
+
+
+# --- messages ---
+
+def add_message(conv_id: int, role: str, content: str, meta: Optional[dict] = None) -> int:
+    with _lock:
+        c = _connect()
+        cur = c.execute(
+            "INSERT INTO messages(conversation_id,role,content,meta,created_at) VALUES(?,?,?,?,?)",
+            (conv_id, role, content, json.dumps(meta) if meta else None, time.time()),
+        )
+        c.execute("UPDATE conversations SET updated_at=? WHERE id=?", (time.time(), conv_id))
+        c.commit()
+        return cur.lastrowid
+
+
+def get_messages(conv_id: int) -> list[dict]:
+    with _lock:
+        c = _connect()
+        rows = c.execute(
+            "SELECT * FROM messages WHERE conversation_id=? ORDER BY id ASC", (conv_id,)
+        ).fetchall()
+    out = []
+    for r in rows:
+        d = dict(r)
+        d["meta"] = json.loads(d["meta"]) if d["meta"] else None
+        out.append(d)
+    return out
+
+
+# --- audit ---
+
+def add_audit(conv_id: Optional[int], tool_name: str, tool_input: Any, decision: str, reason: str = "") -> None:
+    with _lock:
+        c = _connect()
+        c.execute(
+            "INSERT INTO audit(conversation_id,tool_name,tool_input,decision,reason,created_at) VALUES(?,?,?,?,?,?)",
+            (conv_id, tool_name, json.dumps(tool_input)[:4000], decision, reason, time.time()),
+        )
+        c.commit()
+
+
+def list_audit(limit: int = 200, conv_id: Optional[int] = None) -> list[dict]:
+    with _lock:
+        c = _connect()
+        if conv_id is not None:
+            rows = c.execute(
+                "SELECT * FROM audit WHERE conversation_id=? ORDER BY id DESC LIMIT ?",
+                (conv_id, limit),
+            ).fetchall()
+        else:
+            rows = c.execute(
+                "SELECT * FROM audit ORDER BY id DESC LIMIT ?", (limit,)
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+
+# --- push subscriptions ---
+
+def save_subscription(endpoint: str, p256dh: str, auth: str) -> None:
+    with _lock:
+        c = _connect()
+        c.execute(
+            "INSERT OR REPLACE INTO push_subs(endpoint,p256dh,auth,created_at) VALUES(?,?,?,?)",
+            (endpoint, p256dh, auth, time.time()),
+        )
+        c.commit()
+
+
+def list_subscriptions() -> list[dict]:
+    with _lock:
+        c = _connect()
+        return [dict(r) for r in c.execute("SELECT * FROM push_subs").fetchall()]
+
+
+def delete_subscription(endpoint: str) -> None:
+    with _lock:
+        c = _connect()
+        c.execute("DELETE FROM push_subs WHERE endpoint=?", (endpoint,))
+        c.commit()
+
+
+# --- settings ---
+
+def get_setting(key: str, default: Optional[str] = None) -> Optional[str]:
+    with _lock:
+        c = _connect()
+        row = c.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+        return row["value"] if row else default
+
+
+def set_setting(key: str, value: str) -> None:
+    with _lock:
+        c = _connect()
+        c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)", (key, value))
+        c.commit()

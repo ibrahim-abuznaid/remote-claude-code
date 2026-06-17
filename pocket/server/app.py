@@ -1,0 +1,327 @@
+"""FastAPI app: auth, REST API, WebSocket chat, static PWA serving."""
+from __future__ import annotations
+
+import asyncio
+import time
+import uuid
+from pathlib import Path
+
+from fastapi import (
+    Cookie, Depends, FastAPI, File, Form, HTTPException, Request, UploadFile,
+    WebSocket, WebSocketDisconnect,
+)
+from fastapi.responses import (
+    FileResponse, JSONResponse, RedirectResponse, Response,
+)
+from fastapi.staticfiles import StaticFiles
+
+from . import agent, auth, config, digest, projects, push, store
+
+# Disable public API docs — this endpoint guards full machine control, so we
+# don't advertise the route map. Endpoints still require auth regardless.
+app = FastAPI(title="Pocket Claude", docs_url=None, redoc_url=None, openapi_url=None)
+
+
+@app.on_event("startup")
+def _startup() -> None:
+    store.init()
+
+
+# ---------- helpers ----------
+
+def _client_ip(request: Request) -> str:
+    xff = request.headers.get("x-forwarded-for")
+    if xff:
+        return xff.split(",")[0].strip()
+    return request.client.host if request.client else "?"
+
+
+def require_auth(pocket_session: str | None = Cookie(default=None)) -> bool:
+    if not auth.verify_cookie(pocket_session):
+        raise HTTPException(status_code=401, detail="auth required")
+    return True
+
+
+def _ws_authed(websocket: WebSocket) -> bool:
+    cookie_header = websocket.headers.get("cookie", "")
+    token = None
+    for part in cookie_header.split(";"):
+        part = part.strip()
+        if part.startswith(config.COOKIE_NAME + "="):
+            token = part[len(config.COOKIE_NAME) + 1:]
+    return auth.verify_cookie(token)
+
+
+# ---------- static / shell ----------
+
+WEB = config.WEB_DIR
+
+
+def _file(name: str, media: str | None = None) -> FileResponse:
+    return FileResponse(WEB / name, media_type=media)
+
+
+@app.get("/")
+def index(pocket_session: str | None = Cookie(default=None)):
+    if not auth.verify_cookie(pocket_session):
+        return RedirectResponse("/login")
+    return _file("index.html", "text/html")
+
+
+@app.get("/login")
+def login_page():
+    return _file("login.html", "text/html")
+
+
+@app.get("/app.js")
+def app_js():
+    return _file("app.js", "application/javascript")
+
+
+@app.get("/styles.css")
+def styles():
+    return _file("styles.css", "text/css")
+
+
+@app.get("/manifest.webmanifest")
+def manifest():
+    return _file("manifest.webmanifest", "application/manifest+json")
+
+
+@app.get("/sw.js")
+def service_worker():
+    # served at root so its scope covers the whole app
+    return _file("sw.js", "application/javascript")
+
+
+if (WEB / "icons").exists():
+    app.mount("/icons", StaticFiles(directory=WEB / "icons"), name="icons")
+
+
+# ---------- auth ----------
+
+@app.post("/api/login")
+def api_login(request: Request, password: str = Form(...)):
+    ip = _client_ip(request)
+    if auth.is_locked(ip):
+        raise HTTPException(status_code=429, detail="Too many attempts. Try again later.")
+    if not auth.check_password(password):
+        auth.record_fail(ip)
+        raise HTTPException(status_code=401, detail="Wrong password")
+    auth.clear_fails(ip)
+    resp = JSONResponse({"ok": True})
+    resp.set_cookie(
+        config.COOKIE_NAME, auth.issue_cookie(),
+        max_age=config.COOKIE_MAX_AGE, httponly=True, samesite="lax", secure=True, path="/",
+    )
+    return resp
+
+
+@app.post("/api/logout")
+def api_logout():
+    resp = JSONResponse({"ok": True})
+    resp.delete_cookie(config.COOKIE_NAME, path="/")
+    return resp
+
+
+@app.get("/api/me")
+def api_me(_: bool = Depends(require_auth)):
+    return {"authed": True}
+
+
+# ---------- projects ----------
+
+@app.get("/api/projects")
+def api_projects(_: bool = Depends(require_auth)):
+    return {"projects": projects.list_projects(), "default": str(config.DEFAULT_PROJECT)}
+
+
+@app.post("/api/projects/roots")
+async def api_add_root(request: Request, _: bool = Depends(require_auth)):
+    body = await request.json()
+    path = (body or {}).get("path", "")
+    if path:
+        projects.add_root(path)
+    return {"projects": projects.list_projects()}
+
+
+@app.get("/api/browse")
+def api_browse(path: str | None = None, _: bool = Depends(require_auth)):
+    return projects.browse(path)
+
+
+@app.post("/api/projects/select")
+async def api_select(request: Request, _: bool = Depends(require_auth)):
+    body = await request.json()
+    path = (body or {}).get("path", "")
+    if not path or not projects.is_allowed(path):
+        raise HTTPException(status_code=400, detail="not a valid folder")
+    projects.pin(path)
+    from pathlib import Path as _P
+    return {"projects": projects.list_projects(), "selected": str(_P(path).resolve())}
+
+
+@app.post("/api/projects/unpin")
+async def api_unpin(request: Request, _: bool = Depends(require_auth)):
+    body = await request.json()
+    path = (body or {}).get("path", "")
+    if path:
+        projects.unpin(path)
+    return {"projects": projects.list_projects()}
+
+
+@app.get("/api/digest")
+def api_digest(project: str, _: bool = Depends(require_auth)):
+    if not projects.is_allowed(project):
+        raise HTTPException(status_code=403, detail="project not allowed")
+    return {"digest": digest.build_digest(project, force=True)}
+
+
+# ---------- conversations ----------
+
+@app.get("/api/conversations")
+def api_list_convs(project: str | None = None, _: bool = Depends(require_auth)):
+    return {"conversations": store.list_conversations(project)}
+
+
+@app.post("/api/conversations")
+async def api_create_conv(request: Request, _: bool = Depends(require_auth)):
+    body = await request.json()
+    project_path = (body or {}).get("project_path") or str(config.DEFAULT_PROJECT)
+    if not projects.is_allowed(project_path):
+        raise HTTPException(status_code=403, detail="project not allowed")
+    cid = store.create_conversation(project_path)
+    return {"conversation": store.get_conversation(cid)}
+
+
+@app.get("/api/conversations/{conv_id}/messages")
+def api_messages(conv_id: int, _: bool = Depends(require_auth)):
+    conv = store.get_conversation(conv_id)
+    if not conv:
+        raise HTTPException(status_code=404, detail="not found")
+    return {
+        "conversation": conv,
+        "messages": store.get_messages(conv_id),
+        "active": agent.manager.is_active(conv_id),
+    }
+
+
+@app.delete("/api/conversations/{conv_id}")
+def api_delete_conv(conv_id: int, _: bool = Depends(require_auth)):
+    store.delete_conversation(conv_id)
+    return {"ok": True}
+
+
+@app.post("/api/conversations/{conv_id}/stop")
+async def api_stop(conv_id: int, _: bool = Depends(require_auth)):
+    return {"stopped": await agent.manager.stop(conv_id)}
+
+
+# ---------- audit ----------
+
+@app.get("/api/audit")
+def api_audit(conv_id: int | None = None, _: bool = Depends(require_auth)):
+    return {"audit": store.list_audit(conv_id=conv_id)}
+
+
+# ---------- uploads ----------
+
+@app.post("/api/upload")
+async def api_upload(file: UploadFile = File(...), _: bool = Depends(require_auth)):
+    ext = Path(file.filename or "img").suffix.lower()[:8] or ".png"
+    name = f"{int(time.time())}-{uuid.uuid4().hex[:8]}{ext}"
+    dest = config.SCRATCH_DIR / name
+    data = await file.read()
+    dest.write_bytes(data)
+    return {"path": str(dest), "url": f"/scratch/{name}", "bytes": len(data)}
+
+
+@app.get("/scratch/{name}")
+def api_scratch(name: str, _: bool = Depends(require_auth)):
+    p = (config.SCRATCH_DIR / name).resolve()
+    if p.parent != config.SCRATCH_DIR.resolve() or not p.exists():
+        raise HTTPException(status_code=404, detail="not found")
+    return FileResponse(p)
+
+
+# ---------- push ----------
+
+@app.get("/api/vapid-public-key")
+def api_vapid(_: bool = Depends(require_auth)):
+    return {"key": push.public_key()}
+
+
+@app.post("/api/push/subscribe")
+async def api_push_sub(request: Request, _: bool = Depends(require_auth)):
+    body = await request.json()
+    sub = (body or {}).get("subscription") or {}
+    keys = sub.get("keys", {})
+    if not sub.get("endpoint") or not keys.get("p256dh") or not keys.get("auth"):
+        raise HTTPException(status_code=400, detail="bad subscription")
+    store.save_subscription(sub["endpoint"], keys["p256dh"], keys["auth"])
+    return {"ok": True}
+
+
+@app.post("/api/push/test")
+def api_push_test(_: bool = Depends(require_auth)):
+    return {"sent": push.broadcast("Pocket Claude", "Push notifications are working 🎉", url="/")}
+
+
+# ---------- websocket chat ----------
+
+@app.websocket("/ws/{conv_id}")
+async def ws_chat(websocket: WebSocket, conv_id: int):
+    if not _ws_authed(websocket):
+        await websocket.close(code=4401)
+        return
+    conv = store.get_conversation(conv_id)
+    if not conv:
+        await websocket.close(code=4404)
+        return
+    await websocket.accept()
+
+    q: asyncio.Queue = asyncio.Queue()
+    # Resume an in-progress run (e.g. reconnect after locking the phone).
+    for ev in agent.manager.attach(conv_id, q):
+        await websocket.send_json(ev)
+    if agent.manager.is_active(conv_id):
+        await websocket.send_json({"type": "status", "state": "running"})
+
+    async def sender():
+        while True:
+            ev = await q.get()
+            await websocket.send_json(ev)
+
+    async def receiver():
+        while True:
+            data = await websocket.receive_json()
+            kind = data.get("type")
+            if kind == "user":
+                text = (data.get("text") or "").strip()
+                images = data.get("images") or []
+                if not text and not images:
+                    continue
+                if agent.manager.is_active(conv_id):
+                    await websocket.send_json({"type": "error", "message": "A run is already in progress."})
+                    continue
+                store.add_message(conv_id, "user", text, meta={"images": images} if images else None)
+                cur = store.get_conversation(conv_id)
+                if cur and cur.get("title") in (None, "", "New chat") and text:
+                    store.set_title(conv_id, text[:48])
+                    await websocket.send_json({"type": "title", "title": text[:48]})
+                agent.manager.start(conv_id, text, images, q)
+            elif kind == "stop":
+                await agent.manager.stop(conv_id)
+            elif kind == "ping":
+                await websocket.send_json({"type": "pong"})
+
+    send_task = asyncio.create_task(sender())
+    recv_task = asyncio.create_task(receiver())
+    try:
+        await asyncio.wait({send_task, recv_task}, return_when=asyncio.FIRST_COMPLETED)
+    except WebSocketDisconnect:
+        pass
+    finally:
+        send_task.cancel()
+        recv_task.cancel()
+        agent.manager.detach(conv_id, q)

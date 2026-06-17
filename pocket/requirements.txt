@@ -1,0 +1,5 @@
+fastapi
+uvicorn[standard]
+claude-agent-sdk
+pywebpush
+python-multipart

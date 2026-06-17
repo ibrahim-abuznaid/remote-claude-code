@@ -1,0 +1,12 @@
+# secrets / runtime — never commit
+.password
+pocket/.signing.key
+pocket/.vapid.json
+pocket/pocket.db
+pocket/pocket.db-wal
+pocket/pocket.db-shm
+pocket/scratch/
+pocket/.venv/
+__pycache__/
+*.pyc
+.superpowers/
