@@ -144,7 +144,15 @@
       }
       case "thinking": {
         const t = ensureTurn();
-        if (!t.think) { t.think = elem("div", "thinking"); t.wrap.appendChild(t.think); }
+        if (!t.think) {
+          const card = elem("div", "think");
+          const head = elem("div", "think-head",
+            `<span class="tname">Thinking</span><span class="tchev">▸</span>`);
+          const body = elem("div", "think-body");
+          head.addEventListener("click", () => card.classList.toggle("open"));
+          card.appendChild(head); card.appendChild(body);
+          t.wrap.appendChild(card); t.think = body;
+        }
         t.think.textContent += ev.delta; scrollDown(); break;
       }
       case "tool_use": {
