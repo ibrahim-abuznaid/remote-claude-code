@@ -67,3 +67,64 @@ def _standalone_html(dom: str, env: dict, commit: Any) -> str:
         f"<div class='snap-frame'>{dom}</div>"
         "</body></html>"
     )
+
+
+def _journal_tail(lines: int = 300) -> Any:
+    """Last N lines of the service journal, secret-scrubbed. {error} on failure."""
+    try:
+        res = subprocess.run(
+            ["journalctl", "--user", "-u", "claude-pocket.service",
+             "-n", str(lines), "--no-pager"],
+            capture_output=True, text=True, timeout=10,
+        )
+        return _scrub_journal(res.stdout or res.stderr)
+    except Exception as e:  # journalctl absent (dev), timeout, permission
+        return {"error": f"{type(e).__name__}: {e}"}
+
+
+def _git_commit() -> Any:
+    """Current repo commit + short status. {error} on failure."""
+    try:
+        head = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=config.REPO_ROOT,
+            capture_output=True, text=True, timeout=10,
+        ).stdout.strip()
+        status = subprocess.run(
+            ["git", "status", "--short"], cwd=config.REPO_ROOT,
+            capture_output=True, text=True, timeout=10,
+        ).stdout.strip()
+        return {"commit": head, "status": status}
+    except Exception as e:
+        return {"error": f"{type(e).__name__}: {e}"}
+
+
+def build_snapshot(conv_id: int, client: dict) -> dict:
+    """Assemble + write a debug snapshot folder. Returns {folder, files, bytes}.
+
+    Never raises on partial-capture failure — guarded sub-captures degrade to
+    {"error": ...} so a bundle is always written.
+    """
+    client = client or {}
+    conv = store.get_conversation(conv_id)
+    server = {
+        "conversation": conv,
+        "messages": store.get_messages(conv_id) if conv else [],
+        "audit": store.list_audit(conv_id=conv_id) if conv else [],
+        "run_active": agent.manager.is_active(conv_id),
+        "git": _git_commit(),
+        "journal": _journal_tail(),
+        "captured_at": time.time(),
+    }
+    snapshot = {"client": client, "server": server}
+
+    name = f"{int(time.time())}-conv{conv_id}-{uuid.uuid4().hex[:8]}"
+    folder = config.DEBUG_DUMP_DIR / name
+    folder.mkdir(parents=True, exist_ok=True)
+
+    (folder / "snapshot.json").write_text(json.dumps(snapshot, indent=2, default=str))
+    html = _standalone_html(client.get("dom") or "", client.get("env") or {}, server["git"])
+    (folder / "snapshot.html").write_text(html)
+
+    files = sorted(p.name for p in folder.iterdir())
+    total = sum((folder / f).stat().st_size for f in files)
+    return {"folder": name, "files": files, "bytes": total}

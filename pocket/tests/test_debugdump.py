@@ -30,3 +30,79 @@ def test_standalone_html_degrades_without_css(monkeypatch, tmp_path):
     html = debugdump._standalone_html("<div>x</div>", {}, {"error": "no git"})
     assert "styles.css unavailable" in html
     assert "<div>x</div>" in html
+
+
+@pytest.fixture
+def temp_env(tmp_path, monkeypatch):
+    """Point store + dumps at a temp dir and reset the cached connection."""
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "t.db")
+    monkeypatch.setattr(config, "DEBUG_DUMP_DIR", tmp_path / "dumps")
+    (tmp_path / "dumps").mkdir()
+    store._conn = None
+    store.init()
+    yield tmp_path
+    store._conn = None
+
+
+def _seed():
+    cid = store.create_conversation("/tmp/proj", "Broken render")
+    store.add_message(cid, "user", "do a thing")
+    store.add_message(cid, "assistant", "ok", meta={
+        "events": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "ls"}}]
+    })
+    store.add_audit(cid, "Bash", {"command": "ls"}, "allow", "")
+    return cid
+
+
+def test_build_snapshot_writes_full_bundle(temp_env):
+    cid = _seed()
+    client = {
+        "dom": "<main id='chat'><div class='msg'>hi</div></main>",
+        "log": [{"t": 1, "level": "error", "kind": "ws", "msg": "closed 1006"}],
+        "env": {"viewportW": 390, "viewportH": 844, "devicePixelRatio": 3, "userAgent": "iPhone"},
+        "state": {"convId": cid, "running": False},
+        "note": "tool card looks wrong", "auto": False,
+    }
+    res = debugdump.build_snapshot(cid, client)
+
+    folder = config.DEBUG_DUMP_DIR / res["folder"]
+    assert folder.is_dir()
+    assert set(res["files"]) == {"snapshot.json", "snapshot.html"}
+    assert res["bytes"] > 0
+
+    data = json.loads((folder / "snapshot.json").read_text())
+    assert data["client"]["note"] == "tool card looks wrong"
+    assert len(data["server"]["messages"]) == 2
+    assert data["server"]["audit"][0]["tool_name"] == "Bash"
+    assert data["server"]["conversation"]["title"] == "Broken render"
+    assert data["server"]["run_active"] is False
+
+    html = (folder / "snapshot.html").read_text()
+    assert "id='chat'" in html
+    assert "width:390px" in html
+
+
+def test_build_snapshot_degrades_on_subprocess_and_css_failure(temp_env, tmp_path, monkeypatch):
+    cid = _seed()
+
+    def boom(*a, **k):
+        raise FileNotFoundError("journalctl: not found")
+
+    monkeypatch.setattr(debugdump.subprocess, "run", boom)
+    monkeypatch.setattr(config, "WEB_DIR", tmp_path / "noweb")  # styles.css unreadable
+
+    res = debugdump.build_snapshot(cid, {"dom": "<div>x</div>", "env": {}})
+    folder = config.DEBUG_DUMP_DIR / res["folder"]
+    assert folder.is_dir()  # bundle still written
+
+    data = json.loads((folder / "snapshot.json").read_text())
+    assert "error" in data["server"]["journal"]
+    assert "error" in data["server"]["git"]
+    assert "styles.css unavailable" in (folder / "snapshot.html").read_text()
+
+
+def test_build_snapshot_handles_missing_conversation(temp_env):
+    res = debugdump.build_snapshot(999999, {"dom": "<div></div>", "env": {}})
+    data = json.loads((config.DEBUG_DUMP_DIR / res["folder"] / "snapshot.json").read_text())
+    assert data["server"]["conversation"] is None
+    assert data["server"]["messages"] == []
