@@ -15,7 +15,7 @@ from fastapi.responses import (
 )
 from fastapi.staticfiles import StaticFiles
 
-from . import agent, auth, config, digest, projects, push, store
+from . import agent, auth, config, debugdump, digest, projects, push, store
 
 # Disable public API docs — this endpoint guards full machine control, so we
 # don't advertise the route map. Endpoints still require auth regardless.
@@ -230,6 +230,18 @@ async def api_stop(conv_id: int, _: bool = Depends(require_auth)):
 @app.get("/api/audit")
 def api_audit(conv_id: int | None = None, _: bool = Depends(require_auth)):
     return {"audit": store.list_audit(conv_id=conv_id)}
+
+
+# ---------- debug snapshot ----------
+
+@app.post("/api/debug/snapshot")
+async def api_debug_snapshot(request: Request, _: bool = Depends(require_auth)):
+    body = await request.json()
+    conv_id = (body or {}).get("conv_id")
+    client = (body or {}).get("client") or {}
+    if conv_id is None:
+        raise HTTPException(status_code=400, detail="conv_id required")
+    return {"ok": True, **debugdump.build_snapshot(int(conv_id), client)}
 
 
 # ---------- uploads ----------
