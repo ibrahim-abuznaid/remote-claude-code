@@ -97,6 +97,9 @@ def service_worker():
 if (WEB / "icons").exists():
     app.mount("/icons", StaticFiles(directory=WEB / "icons"), name="icons")
 
+if (WEB / "fonts").exists():
+    app.mount("/fonts", StaticFiles(directory=WEB / "fonts"), name="fonts")
+
 
 # ---------- auth ----------
 
