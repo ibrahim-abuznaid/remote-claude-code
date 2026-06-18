@@ -1,10 +1,10 @@
 # Pocket Claude
 
-A mobile-first **chat app** to your machine's Claude Code — a friendlier sibling to the
-ttyd terminal. Streaming chat, collapsible tool cards, cross-device session resume, a
-compact auto-refreshed project digest, push notifications, image upload, and a
-multi-project switcher. Runs **fully autonomously** (no approval prompts) behind a
-catastrophic-command safety net.
+A **chat app** to your machine's Claude Code — a friendlier sibling to the ttyd terminal,
+with a polished **responsive UI that works on phone *and* desktop**. Streaming chat,
+collapsible tool cards, cross-device session resume, a compact auto-refreshed project digest,
+push notifications, image upload, and a multi-project switcher. Runs **fully autonomously**
+(no approval prompts) behind a catastrophic-command safety net.
 
 ## URLs
 - **App:** `https://claude-box.tail63be2c.ts.net:8443` (Funnel :8443 → 127.0.0.1:7682)
@@ -23,6 +23,15 @@ SQLite: conversations · messages · session_ids · audit · push subs
   `claude_code` system-prompt preset's `append`; Claude reads files on demand, so the
   context window stays lean. Live usage shown in the header ring.
 
+## Look & feel — "Claude Warm" (refreshed 2026-06-18)
+A warm-light theme: paper background `#F4EFE7`, coral `#D97757` accent, self-hosted **Fraunces**
+(headings/brand) + **Inter** (body) fonts — no external requests. The layout is **fluid via CSS
+container queries** (~860px breakpoint): on desktop a persistent sidebar + a centered, readable
+chat column; on phone an off-canvas drawer + full-bleed chat. Markdown (headings, lists, links,
+copyable code blocks, diffs) is rendered by `web/md.js`. Light theme only; honors
+`prefers-reduced-motion`. The service worker (`web/sw.js`, cache `pocket-v4`) precaches the shell
+and fonts for offline use.
+
 ## Manage
 ```bash
 systemctl --user status  claude-pocket.service   # health
@@ -37,13 +46,13 @@ sudo tailscale funnel --https=8443 off           # unpublish (terminal :443 unaf
 ## Files
 | Path | Purpose |
 |------|---------|
-| `server/app.py` | FastAPI: auth, REST, WebSocket, static serving |
+| `server/app.py` | FastAPI: auth, REST, WebSocket, static routes (incl. `/fonts` mount + `/md.js`) |
 | `server/agent.py` | drives claude-agent-sdk; RunManager (decoupled runs + push) |
 | `server/digest.py` | compact LLM-free project digest |
 | `server/safety.py` | catastrophic-command denylist (the only block) |
 | `server/store.py` | SQLite persistence |
 | `server/auth.py` · `push.py` · `projects.py` · `config.py` | login, web-push, discovery, config |
-| `web/` | vanilla-JS PWA (no build step) |
+| `web/` | vanilla-JS PWA (no build step): *Claude Warm* theme, responsive container-query layout, `md.js` markdown renderer, self-hosted `fonts/` |
 | `run-pocket.sh` · `claude-pocket.service` | launcher + systemd user unit |
 | `gen_icons.py` | regenerate PWA icons (stdlib only) |
 

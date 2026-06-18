@@ -91,9 +91,9 @@ the LAN. Tailscale only relays while this machine is powered on and online.
 
 ## Pocket Claude — the chat app (added 2026-06-16)
 
-A second, **chat-style** way to reach Claude Code (the terminal above is unchanged). Built for
-phones: streaming bubbles, collapsible tool cards, cross-device session resume, a compact
-project digest, push notifications, image upload, and a multi-project switcher. Lives in
+A second, **chat-style** way to reach Claude Code (the terminal above is unchanged). Works on
+**phone and desktop**: streaming bubbles, collapsible tool cards, cross-device session resume, a
+compact project digest, push notifications, image upload, and a multi-project switcher. Lives in
 `pocket/` — see `pocket/README-pocket.md` for full detail.
 
 ```
@@ -124,3 +124,10 @@ claude-agent-sdk → `claude` CLI (subscription OAuth, no API key)  cwd = select
   `journalctl --user -u claude-pocket.service -f`. Restart after code edits (no auto-reload).
 - **Secrets** (gitignored): `pocket/.signing.key` (cookie HMAC), `pocket/.vapid.json` (web-push),
   `pocket/pocket.db`, plus the shared `.password`.
+- **Front-end — "Claude Warm" UI (refreshed 2026-06-18):** a warm-light theme (paper `#F4EFE7`,
+  coral `#D97757` accent) with self-hosted **Fraunces** + **Inter** fonts (no external requests).
+  The layout is **fluid via CSS container queries** (~860px breakpoint): desktop = persistent
+  sidebar + centered chat column; phone = off-canvas drawer + full-bleed chat. Vanilla HTML/CSS/JS
+  PWA in `pocket/web/` (`index.html`, `styles.css`, `app.js`, `md.js` markdown renderer, `fonts/`,
+  `sw.js` cache `pocket-v4`), served by explicit FastAPI routes incl. a `/fonts` mount + `/md.js`.
+  Light theme only; respects `prefers-reduced-motion`.
