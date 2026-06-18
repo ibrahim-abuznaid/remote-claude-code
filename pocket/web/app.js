@@ -5,7 +5,11 @@
   const api = async (path, opts = {}) => {
     const r = await fetch(path, { credentials: "same-origin", ...opts });
     if (r.status === 401) { location.href = "/login"; throw new Error("unauth"); }
-    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
+    if (!r.ok) {
+      const detail = (await r.json().catch(() => ({}))).detail || r.statusText;
+      if (window.PocketDebug) PocketDebug.log("api", "error", path + " → " + r.status + " " + detail);
+      throw new Error(detail);
+    }
     return r.headers.get("content-type")?.includes("json") ? r.json() : r;
   };
 
@@ -119,6 +123,7 @@
   }
 
   function notice(text, kind) {
+    PocketDebug.log("notice", kind === "blocked" ? "error" : "info", text);
     chat.appendChild(elem("div", `notice ${kind || ""}`, esc(text)));
     scrollDown();
   }
@@ -204,9 +209,14 @@
     if (state.ws) { try { state.ws.close(); } catch {} state.ws = null; }
     const ws = new WebSocket(wsUrl(id));
     state.ws = ws;
-    ws.onopen = () => { if (state.turn) { /* reconnect: rebuild from server */ state.turn.wrap.remove(); state.turn = null; } };
-    ws.onmessage = (e) => { try { handleEvent(JSON.parse(e.data)); } catch {} };
-    ws.onclose = () => { if (state.convId === id && !document.hidden) setTimeout(() => { if (state.convId === id) connectWs(id); }, 1500); };
+    ws.onopen = () => { PocketDebug.wsEvent("open"); if (state.turn) { /* reconnect: rebuild from server */ state.turn.wrap.remove(); state.turn = null; } };
+    ws.onmessage = (e) => { try { handleEvent(JSON.parse(e.data)); } catch (err) { PocketDebug.log("ws", "error", "bad event: " + err); } };
+    ws.onerror = () => PocketDebug.wsEvent("error");
+    ws.onclose = (ev) => {
+      const abnormal = ev.code !== 1000 && ev.code !== 1001;
+      PocketDebug.wsEvent(abnormal ? "abnormal" : "close", ev.code);
+      if (state.convId === id && !document.hidden) setTimeout(() => { if (state.convId === id) connectWs(id); }, 1500);
+    };
   }
 
   // ---------- conversations ----------
@@ -442,6 +452,25 @@
     const { digest } = await api(`/api/digest?project=${encodeURIComponent(state.project.path)}`);
     openModal("🗺 Project context (injected)", `<pre>${esc(digest)}</pre>`);
   }
+  function showDebugModal() {
+    openModal("🐛 Save debug snapshot",
+      `<p style="color:var(--muted);margin:0 0 10px">Captures the current screen, logs, transcript and server state into a folder on the box for Claude to inspect.</p>` +
+      `<textarea id="dbg-note" placeholder="What looks wrong? (optional)" style="width:100%;min-height:64px;margin-bottom:10px"></textarea>` +
+      `<input type="file" id="dbg-shot" accept="image/*" style="margin-bottom:10px"/>` +
+      `<button class="fb-use" id="dbg-save">✓ Save snapshot</button>`);
+    let shotPath = null;
+    $("dbg-shot").addEventListener("change", async (e) => {
+      const f = e.target.files[0]; if (!f) return;
+      try { const res = await api("/api/upload", { method: "POST", body: (() => { const fd = new FormData(); fd.append("file", f); return fd; })() }); shotPath = res.path; toast("Screenshot attached"); }
+      catch { toast("Upload failed"); }
+    });
+    $("dbg-save").addEventListener("click", async () => {
+      const note = $("dbg-note").value.trim();
+      const folder = await PocketDebug.snapshot({ note, screenshotPath: shotPath });
+      $("modal-scrim").hidden = true;
+      toast(folder ? "Saved: " + folder : "Snapshot failed");
+    });
+  }
 
   // ---------- drawer ----------
   const drawer = $("drawer"), scrim = $("scrim");
@@ -454,6 +483,7 @@
   $("browse-btn").onclick = () => { closeDrawer(); openFolderBrowser(); };
   $("audit-btn").onclick = () => { showAudit(); closeDrawer(); };
   $("digest-btn").onclick = () => { showDigest(); closeDrawer(); };
+  $("debug-btn").onclick = () => { showDebugModal(); closeDrawer(); };
   $("push-btn").onclick = enablePush;
   $("logout-btn").onclick = async () => { await api("/api/logout", { method: "POST" }); location.href = "/login"; };
 
@@ -477,6 +507,14 @@
 
   // ---------- boot ----------
   async function boot() {
+    PocketDebug.init(() => ({
+      convId: state.convId,
+      project: state.project ? { path: state.project.path, name: state.project.name, branch: state.project.branch } : null,
+      running: state.running,
+      wsState: state.ws ? state.ws.readyState : null,
+      attachments: state.attachments.length,
+      turnInProgress: !!state.turn,
+    }));
     if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
     await api("/api/me");
     await loadProjects();
