@@ -123,7 +123,7 @@
   }
 
   function notice(text, kind) {
-    PocketDebug.log("notice", kind === "blocked" ? "error" : "info", text);
+    if (window.PocketDebug) PocketDebug.log("notice", kind === "blocked" ? "error" : "info", text);
     chat.appendChild(elem("div", `notice ${kind || ""}`, esc(text)));
     scrollDown();
   }
@@ -209,12 +209,12 @@
     if (state.ws) { try { state.ws.close(); } catch {} state.ws = null; }
     const ws = new WebSocket(wsUrl(id));
     state.ws = ws;
-    ws.onopen = () => { PocketDebug.wsEvent("open"); if (state.turn) { /* reconnect: rebuild from server */ state.turn.wrap.remove(); state.turn = null; } };
-    ws.onmessage = (e) => { try { handleEvent(JSON.parse(e.data)); } catch (err) { PocketDebug.log("ws", "error", "bad event: " + err); } };
-    ws.onerror = () => PocketDebug.wsEvent("error");
+    ws.onopen = () => { if (window.PocketDebug) PocketDebug.wsEvent("open"); if (state.turn) { /* reconnect: rebuild from server */ state.turn.wrap.remove(); state.turn = null; } };
+    ws.onmessage = (e) => { try { handleEvent(JSON.parse(e.data)); } catch (err) { if (window.PocketDebug) PocketDebug.log("ws", "error", "bad event: " + err); } };
+    ws.onerror = () => { if (window.PocketDebug) PocketDebug.wsEvent("error"); };
     ws.onclose = (ev) => {
       const abnormal = ev.code !== 1000 && ev.code !== 1001;
-      PocketDebug.wsEvent(abnormal ? "abnormal" : "close", ev.code);
+      if (window.PocketDebug) PocketDebug.wsEvent(abnormal ? "abnormal" : "close", ev.code);
       if (state.convId === id && !document.hidden) setTimeout(() => { if (state.convId === id) connectWs(id); }, 1500);
     };
   }
@@ -466,7 +466,8 @@
     });
     $("dbg-save").addEventListener("click", async () => {
       const note = $("dbg-note").value.trim();
-      const folder = await PocketDebug.snapshot({ note, screenshotPath: shotPath });
+      let folder = null;
+      try { if (window.PocketDebug) folder = await PocketDebug.snapshot({ note, screenshotPath: shotPath }); } catch {}
       $("modal-scrim").hidden = true;
       toast(folder ? "Saved: " + folder : "Snapshot failed");
     });
@@ -507,7 +508,7 @@
 
   // ---------- boot ----------
   async function boot() {
-    PocketDebug.init(() => ({
+    if (window.PocketDebug) PocketDebug.init(() => ({
       convId: state.convId,
       project: state.project ? { path: state.project.path, name: state.project.name, branch: state.project.branch } : null,
       running: state.running,
