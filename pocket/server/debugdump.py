@@ -8,6 +8,7 @@ always written.
 """
 from __future__ import annotations
 
+import html
 import json
 import re
 import subprocess
@@ -63,7 +64,7 @@ def _standalone_html(dom: str, env: dict, commit: Any) -> str:
         f".snap-frame{{width:{int(vw)}px;max-width:100%;margin:0 auto;"
         "box-shadow:0 0 0 1px rgba(0,0,0,.15);background:var(--bg,#F4EFE7)}}"
         "</style></head><body>"
-        f"<div class='snap-note'>Pocket Claude debug snapshot — {note}</div>"
+        f"<div class='snap-note'>Pocket Claude debug snapshot — {html.escape(note)}</div>"
         f"<div class='snap-frame'>{dom}</div>"
         "</body></html>"
     )
@@ -83,38 +84,51 @@ def _journal_tail(lines: int = 300) -> Any:
 
 
 def _git_commit() -> Any:
-    """Current repo commit + short status. {error} on failure."""
+    """Current repo commit + short status. {error} on rev-parse failure;
+    {commit, status_error} if status fails after a good commit hash."""
     try:
         head = subprocess.run(
             ["git", "rev-parse", "HEAD"], cwd=config.REPO_ROOT,
             capture_output=True, text=True, timeout=10,
         ).stdout.strip()
+    except Exception as e:
+        return {"error": f"{type(e).__name__}: {e}"}
+    try:
         status = subprocess.run(
             ["git", "status", "--short"], cwd=config.REPO_ROOT,
             capture_output=True, text=True, timeout=10,
         ).stdout.strip()
         return {"commit": head, "status": status}
     except Exception as e:
-        return {"error": f"{type(e).__name__}: {e}"}
+        return {"commit": head, "status_error": f"{type(e).__name__}: {e}"}
 
 
 def build_snapshot(conv_id: int, client: dict) -> dict:
     """Assemble + write a debug snapshot folder. Returns {folder, files, bytes}.
 
-    Never raises on partial-capture failure — guarded sub-captures degrade to
-    {"error": ...} so a bundle is always written.
+    A bundle is ALWAYS written even when sub-captures fail: failed store reads
+    degrade to empty collections plus a ``store_error`` key; a failed
+    ``is_active`` call degrades to ``{"error": ...}``; subprocess helpers
+    (_git_commit, _journal_tail) handle their own failures internally.
     """
     client = client or {}
-    conv = store.get_conversation(conv_id)
-    server = {
-        "conversation": conv,
-        "messages": store.get_messages(conv_id) if conv else [],
-        "audit": store.list_audit(conv_id=conv_id) if conv else [],
-        "run_active": agent.manager.is_active(conv_id),
-        "git": _git_commit(),
-        "journal": _journal_tail(),
-        "captured_at": time.time(),
-    }
+    server: dict = {"captured_at": time.time()}
+    try:
+        conv = store.get_conversation(conv_id)
+        server["conversation"] = conv
+        server["messages"] = store.get_messages(conv_id) if conv else []
+        server["audit"] = store.list_audit(conv_id=conv_id) if conv else []
+    except Exception as e:
+        server.setdefault("conversation", None)
+        server.setdefault("messages", [])
+        server.setdefault("audit", [])
+        server["store_error"] = f"{type(e).__name__}: {e}"
+    try:
+        server["run_active"] = agent.manager.is_active(conv_id)
+    except Exception as e:
+        server["run_active"] = {"error": f"{type(e).__name__}: {e}"}
+    server["git"] = _git_commit()
+    server["journal"] = _journal_tail()
     snapshot = {"client": client, "server": server}
 
     name = f"{int(time.time())}-conv{conv_id}-{uuid.uuid4().hex[:8]}"

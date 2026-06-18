@@ -53,7 +53,7 @@
         body: JSON.stringify(payload),
       });
       if (!r.ok) throw new Error("HTTP " + r.status);
-      return (await r.json()).folder;
+      return (await r.json()).folder ?? null;
     } catch (e) {
       log("snapshot", "error", "POST failed: " + e);
       return null;
@@ -76,25 +76,27 @@
   function init(ctxFn) {
     if (typeof ctxFn === "function") getContext = ctxFn;
 
-    ["log", "warn", "error"].forEach((lvl) => {
-      const orig = console[lvl].bind(console);
-      console[lvl] = (...args) => {
-        log("console", lvl, args.map((a) => {
-          try { return typeof a === "string" ? a : JSON.stringify(a); } catch { return String(a); }
-        }).join(" "));
-        orig(...args);
-      };
-    });
+    try {
+      ["log", "warn", "error"].forEach((lvl) => {
+        const orig = console[lvl].bind(console);
+        console[lvl] = (...args) => {
+          log("console", lvl, args.map((a) => {
+            try { return typeof a === "string" ? a : JSON.stringify(a); } catch { return String(a); }
+          }).join(" "));
+          orig(...args);
+        };
+      });
 
-    window.addEventListener("error", (e) => {
-      log("window", "error", (e.message || "error") + " @ " + (e.filename || "") + ":" + (e.lineno || ""));
-      autoSnapshot("window.onerror");
-    });
-    window.addEventListener("unhandledrejection", (e) => {
-      const r = e.reason;
-      log("window", "error", "unhandledrejection: " + ((r && r.message) || r));
-      autoSnapshot("unhandledrejection");
-    });
+      window.addEventListener("error", (e) => {
+        log("window", "error", (e.message || "error") + " @ " + (e.filename || "") + ":" + (e.lineno || ""));
+        autoSnapshot("window.onerror");
+      });
+      window.addEventListener("unhandledrejection", (e) => {
+        const r = e.reason;
+        log("window", "error", "unhandledrejection: " + ((r && r.message) || r));
+        autoSnapshot("unhandledrejection");
+      });
+    } catch {}
 
     log("init", "info", "PocketDebug ready");
   }

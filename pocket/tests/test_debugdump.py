@@ -106,3 +106,22 @@ def test_build_snapshot_handles_missing_conversation(temp_env):
     data = json.loads((config.DEBUG_DUMP_DIR / res["folder"] / "snapshot.json").read_text())
     assert data["server"]["conversation"] is None
     assert data["server"]["messages"] == []
+    assert data["server"]["audit"] == []
+
+
+def test_build_snapshot_store_error_still_writes_bundle(temp_env, monkeypatch):
+    """FIX 1: if a store read raises mid-capture the bundle is still written."""
+    _seed()  # seed so get_conversation would succeed first
+    cid = store.create_conversation("/tmp/proj2", "Another conv")
+
+    def boom(*a, **k):
+        raise RuntimeError("simulated corrupt meta")
+
+    monkeypatch.setattr(debugdump.store, "get_messages", boom)
+    res = debugdump.build_snapshot(cid, {"dom": "<div>x</div>", "env": {}})
+
+    folder = config.DEBUG_DUMP_DIR / res["folder"]
+    assert folder.is_dir()  # bundle always written
+    data = json.loads((folder / "snapshot.json").read_text())
+    assert "store_error" in data["server"]
+    assert "RuntimeError" in data["server"]["store_error"]
