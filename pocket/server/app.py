@@ -78,6 +78,11 @@ def app_js():
     return _file("app.js", "application/javascript")
 
 
+@app.get("/md.js")
+def md_js():
+    return _file("md.js", "application/javascript")
+
+
 @app.get("/styles.css")
 def styles():
     return _file("styles.css", "text/css")

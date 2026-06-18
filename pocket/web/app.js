@@ -25,25 +25,6 @@
   const esc = (s) => s.replace(/[&<>"']/g, (c) =>
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-  function formatMd(raw) {
-    // minimal, safe: escape then add code blocks / inline code / bold
-    let parts = raw.split(/```/);
-    let out = "";
-    parts.forEach((p, i) => {
-      if (i % 2 === 1) {
-        const nl = p.indexOf("\n");
-        const body = nl >= 0 ? p.slice(nl + 1) : p;
-        out += `<pre class="codeblock">${esc(body)}</pre>`;
-      } else {
-        let t = esc(p)
-          .replace(/`([^`]+)`/g, "<code>$1</code>")
-          .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-        out += t;
-      }
-    });
-    return out;
-  }
-
   const elem = (tag, cls, html) => {
     const e = document.createElement(tag);
     if (cls) e.className = cls;
@@ -59,6 +40,16 @@
   }
 
   const chat = $("chat");
+  chat.addEventListener("click", (e) => {
+    const btn = e.target.closest(".code-copy");
+    if (!btn) return;
+    const pre = btn.closest(".code")?.querySelector("pre");
+    if (!pre) return;
+    navigator.clipboard?.writeText(pre.textContent).then(() => {
+      btn.textContent = "Copied"; toast("Copied to clipboard");
+      setTimeout(() => (btn.textContent = "Copy"), 1500);
+    }).catch(() => toast("Copy failed"));
+  });
   const atBottom = () => chat.scrollHeight - chat.scrollTop - chat.clientHeight < 120;
   function scrollDown(force) { if (force || atBottom()) chat.scrollTop = chat.scrollHeight; }
 
@@ -148,7 +139,7 @@
     switch (ev.type) {
       case "text": {
         const t = ensureTurn(); const b = ensureBubble(t);
-        t.raw += ev.delta; b.innerHTML = formatMd(t.raw); b.classList.add("streaming");
+        t.raw += ev.delta; b.innerHTML = PocketMd.formatMd(t.raw); b.classList.add("streaming");
         scrollDown(); break;
       }
       case "thinking": {
@@ -234,11 +225,13 @@
   }
   function updateConvTitle(id, title) {
     const c = state.convs.find((x) => x.id === id); if (c) { c.title = title; renderConvList(); }
+    if (id === state.convId) setMainTitle(title);
   }
 
   async function openConv(id) {
     state.convId = id; state.turn = null; chat.innerHTML = "";
     const { conversation, messages, active } = await api(`/api/conversations/${id}/messages`);
+    setMainTitle(conversation && conversation.title);
     messages.forEach((m) => {
       if (m.role === "user") userBubble(m.content, (m.meta && m.meta.images) || []);
       else if (m.role === "assistant") renderHistoryAssistant(m);
@@ -252,7 +245,7 @@
 
   function renderHistoryAssistant(m) {
     const t = newTurn();
-    if (m.content) { t.bubble = elem("div", "bubble", formatMd(m.content)); t.wrap.appendChild(t.bubble); }
+    if (m.content) { t.bubble = elem("div", "bubble", PocketMd.formatMd(m.content)); t.wrap.appendChild(t.bubble); }
     const events = (m.meta && m.meta.events) || [];
     const tools = {};
     events.forEach((ev) => {
@@ -276,7 +269,8 @@
     const hasMsgs = chat.querySelector(".msg");
     if (hasMsgs) return;
     chat.appendChild(elem("div", "empty",
-      `<span class="big">◐</span>Ask Claude to work in <b>${esc(state.project.name)}</b>.<br>It runs autonomously on your machine.`));
+      `<span class="big">◐</span><div class="empty-h">What are we building?</div>` +
+      `<div class="empty-sub">Claude runs autonomously in <b>${esc(state.project.name)}</b>.</div>`));
     QUICK.forEach((text) => {
       const c = elem("button", "chip", esc(text));
       c.addEventListener("click", () => { $("prompt").value = text; send(); });
@@ -346,9 +340,15 @@
     if (state.convs.length) openConv(state.convs[0].id); else newConv();
     toast("Project → " + state.project.name);
   }
+  function setMainTitle(title) {
+    const el = $("main-title"); if (!el) return;
+    el.innerHTML = `<span class="t">${esc(title || "New chat")}</span>` +
+      `<span class="s">${state.project ? esc((state.project.branch ? "⎇ " + state.project.branch + " · " : "") + state.project.name) : ""}</span>`;
+  }
   function setProjectBar() {
     $("proj-name").textContent = state.project.name;
     $("proj-branch").textContent = state.project.branch || "";
+    setMainTitle((state.convs.find((c) => c.id === state.convId) || {}).title);
   }
   async function switchProject(path) {
     state.project = state.projects.find((p) => p.path === path) || state.project;
