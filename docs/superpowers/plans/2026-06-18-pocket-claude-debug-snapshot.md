@@ -19,6 +19,7 @@
 - **Shell changes require a service-worker cache bump.** Any change to a precached asset bumps `CACHE` in `web/sw.js` (`pocket-v4` → `pocket-v5`).
 - **No auto-reload.** After server-side changes, restart: `systemctl --user restart claude-pocket.service`.
 - Font URLs in `web/styles.css` are `url("/fonts/<name>.woff2")` — the standalone HTML rewrites the `url("/fonts/` prefix to an absolute `file://` path into `web/fonts/`.
+- **Package convention:** the app's top-level package is `server` (launched as `server.app:app` with cwd `pocket/`; there is no `pocket/__init__.py`). Test code therefore imports `from server import …` — NOT `from pocket.server import …` — and tests run with `cd pocket && .venv/bin/python -m pytest tests/...`. The `pocket/tests/` directory has no `__init__.py` (pytest prepend-import mode). Module-internal imports stay relative (`from . import config`).
 
 ## File Structure
 
@@ -125,7 +126,7 @@ import json
 
 import pytest
 
-from pocket.server import config, debugdump, store
+from server import config, debugdump, store
 
 
 def test_scrub_journal_redacts_secret_lines():
@@ -452,7 +453,7 @@ import json
 import pytest
 from starlette.testclient import TestClient
 
-from pocket.server import app as appmod, auth, config, store
+from server import app as appmod, auth, config, store
 
 
 @pytest.fixture
