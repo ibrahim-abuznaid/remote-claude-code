@@ -6,6 +6,7 @@ pocket/pocket.db
 pocket/pocket.db-wal
 pocket/pocket.db-shm
 pocket/scratch/
+pocket/debug-dumps/
 pocket/.venv/
 __pycache__/
 *.pyc

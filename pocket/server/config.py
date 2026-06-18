@@ -22,6 +22,7 @@ WEB_DIR = POCKET_DIR / "web"
 # --- persistence ---
 DB_PATH = POCKET_DIR / "pocket.db"
 SCRATCH_DIR = POCKET_DIR / "scratch"          # uploaded images, gitignored
+DEBUG_DUMP_DIR = POCKET_DIR / "debug-dumps"   # debug snapshots, gitignored
 SIGNING_KEY_FILE = POCKET_DIR / ".signing.key"  # HMAC cookie key, gitignored
 VAPID_FILE = POCKET_DIR / ".vapid.json"        # web-push keys, gitignored
 
@@ -43,6 +44,7 @@ DIGEST_MAX_CHARS = 2400                        # ~600 tokens hard cap for the di
 
 # Make sure runtime dirs exist.
 SCRATCH_DIR.mkdir(parents=True, exist_ok=True)
+DEBUG_DUMP_DIR.mkdir(parents=True, exist_ok=True)
 
 
 def read_password() -> str:
