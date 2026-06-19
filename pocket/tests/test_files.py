@@ -101,3 +101,39 @@ def test_raw_path_returns_existing_file(tmp_path):
     assert files.raw_path(str(f)) == f.resolve()
     with pytest.raises(FileNotFoundError):
         files.raw_path(str(tmp_path / "missing"))
+
+
+def test_write_file_backs_up_then_overwrites(tmp_path):
+    f = tmp_path / "conf.txt"
+    f.write_text("old contents")
+    res = files.write_file(str(f), "new contents")
+
+    assert res["ok"] is True
+    assert res["bytes"] == len(b"new contents")
+    assert f.read_text() == "new contents"
+
+    backup = Path(res["backup"])
+    assert backup.exists()
+    assert backup.parent == f.parent
+    assert backup.name.startswith("conf.txt.") and backup.name.endswith(".bak")
+    assert backup.read_text() == "old contents"   # backup holds the PRIOR contents
+
+
+def test_write_file_missing_target_raises_no_create(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        files.write_file(str(tmp_path / "new.txt"), "x")
+    assert not (tmp_path / "new.txt").exists()      # nothing created
+
+
+def test_write_file_backup_failure_aborts_overwrite(tmp_path, monkeypatch):
+    f = tmp_path / "conf.txt"
+    f.write_text("original")
+
+    def boom(self, data):                            # fail the .bak write
+        raise OSError("read-only filesystem")
+
+    monkeypatch.setattr(Path, "write_bytes", boom)
+    with pytest.raises(OSError):
+        files.write_file(str(f), "should not land")
+    # write_bytes is patched, so re-read at the OS layer to confirm no overwrite:
+    assert f.read_text() == "original"

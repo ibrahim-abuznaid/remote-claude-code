@@ -116,3 +116,15 @@ def read_file(path: str) -> dict:
                 "editable": False, "content": None, "reason": "binary"}
     return {"path": str(p), "kind": "text", "size": size,
             "editable": True, "content": data.decode("utf-8"), "reason": None}
+
+
+def write_file(path: str, content: str) -> dict:
+    """Back up the current file to a timestamped sibling .bak, then overwrite.
+    Refuses to create a new file: the target must already exist."""
+    p = raw_path(path)                                 # raises if missing/not a file
+    ts = datetime.now().strftime("%Y%m%d-%H%M%S")
+    backup = p.with_name(f"{p.name}.{ts}.bak")
+    backup.write_bytes(p.read_bytes())                 # if this fails, abort (no overwrite)
+    data = content.encode("utf-8")
+    p.write_bytes(data)
+    return {"ok": True, "bytes": len(data), "backup": str(backup)}
