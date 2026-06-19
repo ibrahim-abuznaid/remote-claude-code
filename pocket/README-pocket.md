@@ -3,8 +3,9 @@
 A **chat app** to your machine's Claude Code — a friendlier sibling to the ttyd terminal,
 with a polished **responsive UI that works on phone *and* desktop**. Streaming chat,
 collapsible tool cards, cross-device session resume, a compact auto-refreshed project digest,
-push notifications, image upload, and a multi-project switcher. Runs **fully autonomously**
-(no approval prompts) behind a catastrophic-command safety net.
+push notifications, image upload, an **in-app file browser + editor**, and a multi-project
+switcher. Runs **fully autonomously** (no approval prompts) behind a catastrophic-command
+safety net.
 
 ## URLs
 - **App:** `https://claude-box.tail63be2c.ts.net:8443` (Funnel :8443 → 127.0.0.1:7682)
@@ -32,6 +33,18 @@ copyable code blocks, diffs) is rendered by `web/md.js`. Light theme only; honor
 `prefers-reduced-motion`. The service worker (`web/sw.js`, cache `pocket-v4`) precaches the shell
 and fonts for offline use.
 
+## Files view
+A full-screen **🗂 Files** view (sidebar button) for browsing the machine and editing files
+straight from the phone/PC — no chat turn or terminal needed. Browse anywhere (same trust as
+the terminal), tap a file to open it, edit text in a plain `<textarea>`, and **Save**. Behavior:
+- **Save safety:** each save writes the prior contents to a sibling `<name>.<YYYYMMDD-HHMMSS>.bak`
+  **before** overwriting; if the backup write fails, the original is left untouched.
+- **Edit-only:** you can overwrite existing files but not create/rename/delete them (a save to a
+  missing path is a 404). Every save is recorded in the **audit log** as `pocket.file_save`
+  (path · bytes · backup — never the file's contents).
+- **Read limits:** files >1 MB and binary files are read-only (binary/large show a Download link;
+  images preview inline). Served by `server/files.py` over `/api/files/{list,read,save,raw}`.
+
 ## Manage
 ```bash
 systemctl --user status  claude-pocket.service   # health
@@ -46,18 +59,21 @@ sudo tailscale funnel --https=8443 off           # unpublish (terminal :443 unaf
 ## Files
 | Path | Purpose |
 |------|---------|
-| `server/app.py` | FastAPI: auth, REST, WebSocket, static routes (incl. `/fonts` mount + `/md.js`) |
+| `server/app.py` | FastAPI: auth, REST, WebSocket, static routes (incl. `/fonts` mount + `/md.js`, `/api/files/*`) |
 | `server/agent.py` | drives claude-agent-sdk; RunManager (decoupled runs + push) |
 | `server/digest.py` | compact LLM-free project digest |
+| `server/files.py` | Files-view backend: list dir, read/write file, raw bytes; save writes a timestamped `.bak` then overwrites (audited) |
 | `server/safety.py` | catastrophic-command denylist (the only block) |
 | `server/store.py` | SQLite persistence |
 | `server/auth.py` · `push.py` · `projects.py` · `config.py` | login, web-push, discovery, config |
-| `web/` | vanilla-JS PWA (no build step): *Claude Warm* theme, responsive container-query layout, `md.js` markdown renderer, self-hosted `fonts/` |
+| `web/` | vanilla-JS PWA (no build step): *Claude Warm* theme, responsive container-query layout, `md.js` markdown renderer, full-screen **Files view** (browse/edit/save), self-hosted `fonts/` |
 | `run-pocket.sh` · `claude-pocket.service` | launcher + systemd user unit |
 | `gen_icons.py` | regenerate PWA icons (stdlib only) |
 
 ## Security notes
-The login password is the only gate to full machine control over a public endpoint.
+The login password is the only gate to full machine control over a public endpoint — note
+the Files view adds direct file **read/write** over that same gate (mitigated by the
+`.bak`-before-overwrite safety net, the no-create rule, and audit logging of every save).
 Mitigations baked in: catastrophic-command denylist + per-tool **audit log** + login
 **lockout** + **stop/kill** switch. Secrets (`.signing.key`, `.vapid.json`, `pocket.db`,
 `.password`) are gitignored. To rotate, stop the service, delete `.signing.key` (logs
