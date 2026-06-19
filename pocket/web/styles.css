@@ -225,3 +225,31 @@ button{font-family:inherit;color:inherit;cursor:pointer}
 .conv-item.active{background:var(--surface);border-color:var(--line);font-weight:600}
 .conv-item .ct{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .conv-item .cx{color:var(--faint);font-size:15px;padding:2px 4px}
+
+/* ---------- files view ---------- */
+.files-view { position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column;
+  background: var(--bg, #F4EFE7); }
+.files-top, .files-edhead { display: flex; align-items: center; gap: .5rem;
+  padding: .6rem .8rem; border-bottom: 1px solid rgba(0,0,0,.08); }
+.files-crumb, .files-edpath { font-family: ui-monospace, Menlo, monospace; font-size: .8rem;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+.files-list { flex: 1; overflow: auto; padding: .4rem .2rem; }
+.files-row { padding: .6rem .8rem; border-radius: 8px; cursor: pointer; font-size: .95rem; }
+.files-row:hover { background: rgba(217,119,87,.10); }
+.files-up { opacity: .7; }
+.files-git { font-size: .7rem; color: #D97757; border: 1px solid #D97757; border-radius: 6px;
+  padding: 0 .35rem; margin-left: .4rem; }
+.files-size { float: right; opacity: .55; font-size: .8rem; }
+.files-empty { padding: 1rem; opacity: .6; }
+.files-editor { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.files-edsize { opacity: .55; font-size: .8rem; }
+.files-dirty { color: #D97757; }
+.files-save { margin-left: auto; background: #D97757; color: #fff; border: 0; border-radius: 8px;
+  padding: .4rem .9rem; font-weight: 600; cursor: pointer; }
+.files-edbody { flex: 1; min-height: 0; display: flex; }
+.files-code { flex: 1; width: 100%; border: 0; resize: none; padding: .8rem;
+  font-family: ui-monospace, Menlo, monospace; font-size: .85rem; line-height: 1.5;
+  tab-size: 4; background: #fff; color: #1c1c1c; }
+.files-img { max-width: 100%; max-height: 100%; object-fit: contain; margin: auto; }
+.files-notice { padding: 1rem; }
+.files-dl { display: inline-block; margin: 0 1rem; color: #D97757; font-weight: 600; }

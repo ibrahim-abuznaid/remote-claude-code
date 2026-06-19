@@ -30,6 +30,7 @@
         <ul class="conv-list" id="conv-list"></ul>
       </div>
       <div class="drawer-section drawer-foot">
+        <button class="row-btn" id="files-btn">🗂 Files</button>
         <button class="row-btn" id="audit-btn">🛡 Audit log</button>
         <button class="row-btn" id="push-btn">🔔 Enable notifications</button>
         <button class="row-btn" id="digest-btn">🗺 View project context</button>
@@ -67,6 +68,25 @@
           <button type="button" class="stop-btn" id="stop-btn" aria-label="Stop" hidden>■</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- files view (full-screen overlay) -->
+  <div class="files-view" id="files-view" hidden>
+    <header class="files-top">
+      <button class="icon-btn" id="files-close" aria-label="Back">←</button>
+      <div class="files-crumb" id="files-crumb">…</div>
+    </header>
+    <div class="files-list" id="files-list"></div>
+    <div class="files-editor" id="files-editor" hidden>
+      <div class="files-edhead">
+        <button class="icon-btn" id="files-edclose" aria-label="Close file">←</button>
+        <span class="files-edpath" id="files-edpath"></span>
+        <span class="files-edsize" id="files-edsize"></span>
+        <span class="files-dirty" id="files-dirty" hidden>●</span>
+        <button class="files-save" id="files-save">Save</button>
+      </div>
+      <div class="files-edbody" id="files-edbody"></div>
     </div>
   </div>
 

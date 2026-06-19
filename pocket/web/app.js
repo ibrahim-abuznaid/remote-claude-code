@@ -358,6 +358,117 @@
     if (state.convs.length) openConv(state.convs[0].id); else newConv();
     toast("Project → " + state.project.name);
   }
+  // ---------- files view ----------
+  const filesState = { dir: null, file: null, loaded: "", dirty: false };
+
+  function fmtSize(n) {
+    if (n == null) return "";
+    if (n < 1024) return n + " B";
+    if (n < 1048576) return (n / 1024).toFixed(1) + " KB";
+    return (n / 1048576).toFixed(1) + " MB";
+  }
+  function setDirty(d) { filesState.dirty = d; $("files-dirty").hidden = !d; }
+  function confirmDiscard() { return !filesState.dirty || confirm("Discard unsaved changes?"); }
+
+  async function openFiles() {
+    closeDrawer();
+    $("files-view").hidden = false;
+    showFileList();
+    await renderFilesDir(state.project ? state.project.path : null);
+  }
+  function closeFiles() { if (confirmDiscard()) { setDirty(false); $("files-view").hidden = true; } }
+  function showFileList() {
+    $("files-editor").hidden = true;
+    $("files-list").hidden = false;
+    filesState.file = null;
+    setDirty(false);
+  }
+
+  async function renderFilesDir(path) {
+    const data = await api(`/api/files/list${path ? `?path=${encodeURIComponent(path)}` : ""}`);
+    filesState.dir = data.path;
+    $("files-crumb").textContent = data.path;
+    const list = $("files-list");
+    list.innerHTML = "";
+    if (data.parent) {
+      const up = elem("div", "files-row files-up", "⬆&nbsp;&nbsp; ..");
+      up.addEventListener("click", () => renderFilesDir(data.parent));
+      list.appendChild(up);
+    }
+    data.entries.forEach((e) => {
+      const icon = e.is_dir ? "📁" : e.kind === "image" ? "🖼" : e.kind === "binary" ? "▢" : "📄";
+      const meta = e.is_dir
+        ? (e.is_git ? '<span class="files-git">git</span>' : "")
+        : `<span class="files-size">${fmtSize(e.size)}</span>`;
+      const row = elem("div", "files-row", `${icon}&nbsp; ${esc(e.name)} ${meta}`);
+      row.addEventListener("click", () => (e.is_dir ? renderFilesDir(e.path) : openFile(e.path)));
+      list.appendChild(row);
+    });
+    if (!data.entries.length) list.appendChild(elem("div", "files-empty", "(empty)"));
+  }
+
+  async function openFile(path) {
+    const data = await api(`/api/files/read?path=${encodeURIComponent(path)}`);
+    filesState.file = data.path;
+    $("files-list").hidden = true;
+    $("files-editor").hidden = false;
+    $("files-edpath").textContent = data.path;
+    $("files-edsize").textContent = fmtSize(data.size);
+    const body = $("files-edbody");
+    body.innerHTML = "";
+    const url = `/api/files/raw?path=${encodeURIComponent(data.path)}`;
+    if (data.editable) {
+      const ta = elem("textarea", "files-code");
+      ta.value = data.content;
+      filesState.loaded = data.content;
+      const onChange = () => setDirty(ta.value !== filesState.loaded);
+      ta.addEventListener("input", onChange);
+      ta.addEventListener("keydown", (ev) => {
+        if (ev.key === "Tab") {
+          ev.preventDefault();
+          const s = ta.selectionStart, en = ta.selectionEnd;
+          ta.value = ta.value.slice(0, s) + "\t" + ta.value.slice(en);
+          ta.selectionStart = ta.selectionEnd = s + 1;
+          onChange();
+        }
+      });
+      body.appendChild(ta);
+      $("files-save").hidden = false;
+      setDirty(false);
+    } else {
+      $("files-save").hidden = true;
+      if (data.reason === "image") {
+        const img = elem("img", "files-img"); img.src = url; img.alt = data.path;
+        body.appendChild(img);
+      } else {
+        const why = data.reason === "too_large"
+          ? `Too large to edit (${fmtSize(data.size)}).`
+          : "Binary file — not editable.";
+        body.appendChild(elem("div", "files-notice", esc(why)));
+        const dl = elem("a", "files-dl", "⬇ Download");
+        dl.href = url; dl.setAttribute("download", "");
+        body.appendChild(dl);
+      }
+    }
+  }
+
+  async function saveFile() {
+    const ta = $("files-edbody").querySelector("textarea");
+    if (!ta || !filesState.file) return;
+    try {
+      const r = await api("/api/files/save", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: filesState.file, content: ta.value }),
+      });
+      filesState.loaded = ta.value;
+      setDirty(false);
+      $("files-edsize").textContent = fmtSize(r.bytes);
+      toast("Saved · .bak written");
+    } catch (e) {
+      toast("Save failed: " + e.message);
+    }
+  }
+
   function setMainTitle(title) {
     const el = $("main-title"); if (!el) return;
     el.innerHTML = `<span class="t">${esc(title || "New chat")}</span>` +
@@ -481,6 +592,11 @@
   $("proj-btn").onclick = openDrawer;
   scrim.onclick = closeDrawer;
   $("new-chat").onclick = () => { newConv(); closeDrawer(); };
+  $("files-btn").onclick = openFiles;
+  $("files-close").addEventListener("click", closeFiles);
+  $("files-edclose").addEventListener("click", () => { if (confirmDiscard()) showFileList(); });
+  $("files-save").addEventListener("click", saveFile);
+  window.addEventListener("beforeunload", (e) => { if (filesState.dirty) { e.preventDefault(); e.returnValue = ""; } });
   $("browse-btn").onclick = () => { closeDrawer(); openFolderBrowser(); };
   $("audit-btn").onclick = () => { showAudit(); closeDrawer(); };
   $("digest-btn").onclick = () => { showDigest(); closeDrawer(); };

@@ -1,5 +1,5 @@
 /* Pocket Claude service worker — installable shell + push */
-const CACHE = "pocket-v5";
+const CACHE = "pocket-v6";
 const SHELL = ["/", "/app.js", "/md.js", "/debug.js", "/styles.css", "/manifest.webmanifest",
   "/icons/icon-192.png", "/icons/icon-512.png",
   "/fonts/inter-400.woff2", "/fonts/inter-500.woff2", "/fonts/inter-600.woff2",
