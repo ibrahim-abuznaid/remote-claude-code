@@ -15,7 +15,7 @@ from fastapi.responses import (
 )
 from fastapi.staticfiles import StaticFiles
 
-from . import agent, auth, config, debugdump, digest, projects, push, store
+from . import agent, auth, config, debugdump, digest, files, projects, push, store
 
 # Disable public API docs — this endpoint guards full machine control, so we
 # don't advertise the route map. Endpoints still require auth regardless.
@@ -188,6 +188,47 @@ def api_digest(project: str, _: bool = Depends(require_auth)):
     if not projects.is_allowed(project):
         raise HTTPException(status_code=403, detail="project not allowed")
     return {"digest": digest.build_digest(project, force=True)}
+
+
+# ---------- files ----------
+
+@app.get("/api/files/list")
+def api_files_list(path: str | None = None, _: bool = Depends(require_auth)):
+    return files.list_dir(path)
+
+
+@app.get("/api/files/read")
+def api_files_read(path: str, _: bool = Depends(require_auth)):
+    try:
+        return files.read_file(path)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="file not found")
+
+
+@app.post("/api/files/save")
+async def api_files_save(request: Request, _: bool = Depends(require_auth)):
+    body = await request.json()
+    path = (body or {}).get("path", "")
+    content = (body or {}).get("content", "")
+    if not path:
+        raise HTTPException(status_code=400, detail="path required")
+    try:
+        res = files.write_file(path, content)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="file not found")
+    except OSError as e:
+        raise HTTPException(status_code=400, detail=f"save failed: {e}")
+    store.add_audit(None, "pocket.file_save",
+                    {"path": path, "bytes": res["bytes"], "backup": res["backup"]}, "saved")
+    return res
+
+
+@app.get("/api/files/raw")
+def api_files_raw(path: str, _: bool = Depends(require_auth)):
+    try:
+        return FileResponse(files.raw_path(path))
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="file not found")
 
 
 # ---------- conversations ----------
