@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from server import files
 
 
@@ -46,3 +48,56 @@ def test_list_dir_orders_dirs_first_and_lists_files(tmp_path):
 def test_list_dir_bad_path_falls_back_to_home(tmp_path):
     res = files.list_dir(str(tmp_path / "does-not-exist"))
     assert res["path"] == str(Path.home().resolve())
+
+
+def test_read_file_text_is_editable(tmp_path):
+    f = tmp_path / "hello.py"
+    f.write_text("print('hi')\n")
+    res = files.read_file(str(f))
+    assert res["kind"] == "text"
+    assert res["editable"] is True
+    assert res["content"] == "print('hi')\n"
+    assert res["reason"] is None
+    assert res["size"] == f.stat().st_size
+
+
+def test_read_file_too_large_is_read_only(tmp_path):
+    f = tmp_path / "big.txt"
+    f.write_bytes(b"a" * (files.MAX_EDIT_BYTES + 1))
+    res = files.read_file(str(f))
+    assert res["editable"] is False
+    assert res["content"] is None
+    assert res["reason"] == "too_large"
+
+
+def test_read_file_binary_is_read_only(tmp_path):
+    f = tmp_path / "blob.dat"
+    f.write_bytes(b"\x00\x01\x02ELF")
+    res = files.read_file(str(f))
+    assert res["kind"] == "binary"
+    assert res["editable"] is False
+    assert res["reason"] == "binary"
+
+
+def test_read_file_image_is_read_only(tmp_path):
+    f = tmp_path / "pic.png"
+    f.write_bytes(b"\x89PNG\r\n\x1a\n")
+    res = files.read_file(str(f))
+    assert res["kind"] == "image"
+    assert res["editable"] is False
+    assert res["reason"] == "image"
+
+
+def test_read_file_missing_raises(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        files.read_file(str(tmp_path / "nope.txt"))
+    with pytest.raises(FileNotFoundError):
+        files.read_file(str(tmp_path))   # a directory is not a regular file
+
+
+def test_raw_path_returns_existing_file(tmp_path):
+    f = tmp_path / "x.bin"
+    f.write_bytes(b"data")
+    assert files.raw_path(str(f)) == f.resolve()
+    with pytest.raises(FileNotFoundError):
+        files.raw_path(str(tmp_path / "missing"))

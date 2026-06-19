@@ -86,3 +86,33 @@ def list_dir(path: str | None = None) -> dict:
 
     parent = str(base.parent) if base != base.parent else None
     return {"path": str(base), "parent": parent, "entries": dirs + file_entries}
+
+
+def raw_path(path: str) -> Path:
+    """Resolve an existing regular file; raise FileNotFoundError otherwise."""
+    p = Path(path).expanduser().resolve()
+    if not p.is_file():
+        raise FileNotFoundError(path)
+    return p
+
+
+def read_file(path: str) -> dict:
+    """Read a file for the editor. Text under the cap returns content; images,
+    binary, and oversized files return metadata only (the client fetches the
+    raw bytes via the raw route)."""
+    p = raw_path(path)
+    size = p.stat().st_size
+
+    if classify_name(p.name) == "image":
+        return {"path": str(p), "kind": "image", "size": size,
+                "editable": False, "content": None, "reason": "image"}
+    if size > MAX_EDIT_BYTES:
+        return {"path": str(p), "kind": "text", "size": size,
+                "editable": False, "content": None, "reason": "too_large"}
+
+    data = p.read_bytes()
+    if _looks_binary(data):
+        return {"path": str(p), "kind": "binary", "size": size,
+                "editable": False, "content": None, "reason": "binary"}
+    return {"path": str(p), "kind": "text", "size": size,
+            "editable": True, "content": data.decode("utf-8"), "reason": None}
