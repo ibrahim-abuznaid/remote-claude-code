@@ -374,13 +374,18 @@
     closeDrawer();
     $("files-view").hidden = false;
     showFileList();
-    await renderFilesDir(state.project ? state.project.path : null);
+    try {
+      await renderFilesDir(state.project ? state.project.path : null);
+    } catch (e) {
+      toast("Could not open files: " + e.message);
+    }
   }
   function closeFiles() { if (confirmDiscard()) { setDirty(false); $("files-view").hidden = true; } }
   function showFileList() {
     $("files-editor").hidden = true;
     $("files-list").hidden = false;
     filesState.file = null;
+    // called only after a discard guard or before any file is loaded
     setDirty(false);
   }
 
