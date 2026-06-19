@@ -1,0 +1,47 @@
+"""Filesystem browse + read/write for the Files view.
+
+Same trust level as the terminal: any path the user account can reach is fair
+game. Auth is enforced at the route layer; here we only require that a path
+resolves to something that exists (and, for read/write, a regular file).
+"""
+from __future__ import annotations
+
+import os
+from datetime import datetime
+from pathlib import Path
+
+from . import projects
+
+MAX_EDIT_BYTES = 1_000_000  # text larger than this is read-only (metadata only)
+
+IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".ico", ".avif"}
+BINARY_EXTS = {
+    ".zip", ".gz", ".tar", ".tgz", ".bz2", ".xz", ".7z", ".rar",
+    ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx",
+    ".exe", ".dll", ".so", ".dylib", ".o", ".a", ".bin", ".class", ".pyc",
+    ".mp3", ".mp4", ".mov", ".avi", ".mkv", ".wav", ".flac", ".ogg",
+    ".woff", ".woff2", ".ttf", ".otf", ".eot",
+    ".db", ".sqlite", ".sqlite3", ".wal", ".shm",
+}
+
+
+def classify_name(name: str) -> str:
+    """Cheap, extension-only kind for directory listings (an icon hint). The
+    authoritative text/binary decision happens in read_file via sniffing."""
+    ext = Path(name).suffix.lower()
+    if ext in IMAGE_EXTS:
+        return "image"
+    if ext in BINARY_EXTS:
+        return "binary"
+    return "text"
+
+
+def _looks_binary(data: bytes) -> bool:
+    """A blob is binary if it has a NUL byte or isn't valid UTF-8."""
+    if b"\x00" in data:
+        return True
+    try:
+        data.decode("utf-8")
+        return False
+    except UnicodeDecodeError:
+        return True
