@@ -45,3 +45,44 @@ def _looks_binary(data: bytes) -> bool:
         return False
     except UnicodeDecodeError:
         return True
+
+
+def list_dir(path: str | None = None) -> dict:
+    """List a directory's immediate children (dirs first, then files)."""
+    try:
+        base = (Path(path).expanduser() if path else Path.home()).resolve()
+    except Exception:
+        base = Path.home().resolve()
+    if not base.is_dir():
+        base = Path.home().resolve()
+
+    dirs: list[dict] = []
+    file_entries: list[dict] = []
+    try:
+        for name in sorted(os.listdir(base), key=str.lower):
+            if name in projects._SKIP_BROWSE:
+                continue
+            p = base / name
+            try:
+                is_dir = p.is_dir()
+            except OSError:
+                continue
+            if is_dir:
+                dirs.append({
+                    "name": name, "path": str(p), "is_dir": True,
+                    "is_git": (p / ".git").exists(), "size": None, "kind": "dir",
+                })
+            else:
+                try:
+                    size = p.stat().st_size
+                except OSError:
+                    size = None
+                file_entries.append({
+                    "name": name, "path": str(p), "is_dir": False,
+                    "is_git": False, "size": size, "kind": classify_name(name),
+                })
+    except OSError:
+        pass
+
+    parent = str(base.parent) if base != base.parent else None
+    return {"path": str(base), "parent": parent, "entries": dirs + file_entries}
