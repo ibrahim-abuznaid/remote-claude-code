@@ -253,4 +253,4 @@ button{font-family:inherit;color:inherit;cursor:pointer}
 .files-img { max-width: 100%; max-height: 100%; object-fit: contain; margin: auto; }
 .files-notice { padding: 1rem; }
 .files-dl { display: inline-block; margin: 0 1rem; color: #D97757; font-weight: 600; }
-.files-view[hidden] { display: none; }
+.files-view[hidden], .files-editor[hidden] { display: none; }
