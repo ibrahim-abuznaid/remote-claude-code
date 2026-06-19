@@ -129,11 +129,17 @@ def test_write_file_backup_failure_aborts_overwrite(tmp_path, monkeypatch):
     f = tmp_path / "conf.txt"
     f.write_text("original")
 
-    def boom(self, data):                            # fail the .bak write
-        raise OSError("read-only filesystem")
+    real_write_bytes = Path.write_bytes
 
-    monkeypatch.setattr(Path, "write_bytes", boom)
+    def selective(self, data):
+        # Fail only the .bak write; let any real overwrite through, so that a
+        # wrong (overwrite-first) ordering would visibly corrupt the file and
+        # this test would catch it.
+        if self.name.endswith(".bak"):
+            raise OSError("read-only filesystem")
+        return real_write_bytes(self, data)
+
+    monkeypatch.setattr(Path, "write_bytes", selective)
     with pytest.raises(OSError):
         files.write_file(str(f), "should not land")
-    # write_bytes is patched, so re-read at the OS layer to confirm no overwrite:
-    assert f.read_text() == "original"
+    assert f.read_text() == "original"   # backup-first ordering preserved the original
