@@ -71,6 +71,11 @@ def init() -> None:
             CREATE INDEX IF NOT EXISTS idx_conv_project ON conversations(project_path);
             """
         )
+        # Lightweight migration: existing DBs gain the per-conversation model
+        # column. Kept out of CREATE TABLE so fresh + existing DBs converge here.
+        cols = {r[1] for r in c.execute("PRAGMA table_info(conversations)").fetchall()}
+        if "model" not in cols:
+            c.execute("ALTER TABLE conversations ADD COLUMN model TEXT")
         c.commit()
 
 
@@ -127,6 +132,13 @@ def set_title(conv_id: int, title: str) -> None:
         c.commit()
 
 
+def set_model(conv_id: int, model: Optional[str]) -> None:
+    with _lock:
+        c = _connect()
+        c.execute("UPDATE conversations SET model=? WHERE id=?", (model, conv_id))
+        c.commit()
+
+
 def touch(conv_id: int) -> None:
     with _lock:
         c = _connect()
@@ -165,6 +177,62 @@ def get_messages(conv_id: int) -> list[dict]:
     for r in rows:
         d = dict(r)
         d["meta"] = json.loads(d["meta"]) if d["meta"] else None
+        out.append(d)
+    return out
+
+
+# --- search ---
+
+def _snippet(content: str, query: str, span: int = 120) -> str:
+    """~span chars of context around the first case-insensitive match (whole
+    string if shorter). Adds … ellipses when truncated."""
+    if len(content) <= span:
+        return content
+    pos = content.lower().find(query.lower())
+    if pos < 0:
+        return content[:span] + "…"
+    half = span // 2
+    start = max(0, pos - half)
+    end = min(len(content), pos + len(query) + half)
+    snip = content[start:end]
+    if start > 0:
+        snip = "…" + snip
+    if end < len(content):
+        snip = snip + "…"
+    return snip
+
+
+def search_messages(query: str, limit: int = 40) -> list[dict]:
+    """Case-insensitive substring search over message content across ALL
+    conversations. Blank query -> []. Most-recent message first (ORDER BY m.id DESC).
+    Each result dict: {message_id, conversation_id, role, created_at, title,
+    project_path, snippet}.  (do NOT include the full content)"""
+    query = query.strip()
+    if not query:
+        return []
+    # Escape LIKE metacharacters so a query containing % or _ matches them
+    # literally (otherwise "100%" would match everything via the trailing %).
+    esc_q = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    with _lock:
+        c = _connect()
+        rows = c.execute(
+            r"""
+            SELECT m.id AS message_id, m.conversation_id AS conversation_id,
+                   m.role AS role, m.content AS content, m.created_at AS created_at,
+                   conv.title AS title, conv.project_path AS project_path
+            FROM messages m
+            JOIN conversations conv ON conv.id = m.conversation_id
+            WHERE m.content LIKE ? ESCAPE '\' COLLATE NOCASE
+            ORDER BY m.id DESC
+            LIMIT ?
+            """,
+            (f"%{esc_q}%", limit),
+        ).fetchall()
+    out = []
+    for r in rows:
+        d = dict(r)
+        content = d.pop("content")
+        d["snippet"] = _snippet(content, query)
         out.append(d)
     return out
 
