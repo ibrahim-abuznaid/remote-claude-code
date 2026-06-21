@@ -93,8 +93,9 @@ the LAN. Tailscale only relays while this machine is powered on and online.
 
 A second, **chat-style** way to reach Claude Code (the terminal above is unchanged). Works on
 **phone and desktop**: streaming bubbles, collapsible tool cards, cross-device session resume, a
-compact project digest, push notifications, image upload, and a multi-project switcher. Lives in
-`pocket/` — see `pocket/README-pocket.md` for full detail.
+compact project digest, push notifications, image upload, an in-app **file browser + editor**,
+**full-text chat search**, a **per-conversation model picker**, **Markdown export**, and a
+multi-project switcher. Lives in `pocket/` — see `pocket/README-pocket.md` for full detail.
 
 ```
 phone/PC browser (installable PWA)
@@ -118,6 +119,14 @@ claude-agent-sdk → `claude` CLI (subscription OAuth, no API key)  cwd = select
   call is recorded in an in-app **audit log**; there's a **stop/kill** switch and login lockout.
 - **Compact context:** `pocket/server/digest.py` builds a git+filesystem map (~600-token cap),
   injected via the `claude_code` preset's `append`. Files are read on demand → window stays lean.
+- **Power features** (added 2026-06-21, all auth-gated): a full-screen **Files view** (browse the
+  box, edit + save text with a `.bak`-before-overwrite safety net — `server/files.py`); **🔍 chat
+  search** across every conversation (`store.search_messages` → `GET /api/search`, LIKE
+  metacharacters escaped so they match literally); a **🧠 per-conversation model picker**
+  (Default/Opus/Sonnet/Haiku, persisted via a nullable `model` column added by an idempotent
+  `store.init` migration and passed to `ClaudeAgentOptions(model=…)` — `POST /api/conversations/
+  {id}/model`); and **⬇️ Markdown export** of a conversation (`server/export.py` →
+  `GET /api/conversations/{id}/export`, tool calls summarized, raw tool output never dumped).
 - **Reboot-safe:** `claude-pocket.service` is enabled, linger is on. The Funnel :8443 config is
   persisted by `tailscaled` (set with `sudo tailscale funnel --bg --https=8443 7682`).
 - **Manage:** `systemctl --user {status,restart,stop} claude-pocket.service`;
@@ -129,5 +138,5 @@ claude-agent-sdk → `claude` CLI (subscription OAuth, no API key)  cwd = select
   The layout is **fluid via CSS container queries** (~860px breakpoint): desktop = persistent
   sidebar + centered chat column; phone = off-canvas drawer + full-bleed chat. Vanilla HTML/CSS/JS
   PWA in `pocket/web/` (`index.html`, `styles.css`, `app.js`, `md.js` markdown renderer, `fonts/`,
-  `sw.js` cache `pocket-v4`), served by explicit FastAPI routes incl. a `/fonts` mount + `/md.js`.
+  `sw.js` cache `pocket-v8`), served by explicit FastAPI routes incl. a `/fonts` mount + `/md.js`.
   Light theme only; respects `prefers-reduced-motion`.
