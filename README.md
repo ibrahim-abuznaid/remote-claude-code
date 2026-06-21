@@ -71,7 +71,7 @@ The artifacts are committed so the process is auditable, not hidden:
 | [`docs/superpowers/plans/`](docs/superpowers/plans/) | Phased implementation plans — tracer-bullet vertical slices, checkbox tasks |
 | [`plans/`](plans/) · [`issues/`](issues/) | The UI-refresh plan and its issue breakdown (foundation → feel → chrome → QA) |
 | [`pocket/tests/`](pocket/tests/) | The TDD test suite — **59 tests**, written test-first |
-| [`.remember/`](.remember/) | The session **handoff journal** that carried context across multi-day work |
+| [`CONTEXT.md`](CONTEXT.md) | Durable design record — every decision and the rebuild steps |
 
 See **[`docs/ai-workflow.md`](docs/ai-workflow.md)** for the full methodology, including how features were fanned out to subagents and adversarially reviewed.
 
@@ -131,8 +131,7 @@ Day-to-day management lives in `./status.sh`, `./start.sh`, `./stop.sh`. Full re
 │  └─ tests/            pytest suite (59)
 ├─ docs/                AI-assisted-development artifacts (specs, plans) + ai-workflow.md
 ├─ plans/  issues/      planning + issue tracking for the UI refresh
-├─ CONTEXT.md           the full story: every decision, rebuild steps
-└─ .remember/           session handoff journal
+└─ CONTEXT.md           the full story: every decision, rebuild steps
 ```
 
 ## License

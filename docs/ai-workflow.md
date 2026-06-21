@@ -70,9 +70,9 @@ before trusting a result.
 
 Long work doesn't fit in one context window. Two mechanisms kept state coherent:
 
-- **Handoff journal** — [`.remember/`](../.remember/) holds a running, dated log of what shipped
-  each session (spec'd X, built Y via N TDD tasks, M tests, merged). It's the breadcrumb trail
-  that let a fresh session pick up exactly where the last one left off.
+- **Handoff journal** — a running, dated log of what shipped each session (spec'd X, built Y via
+  N TDD tasks, M tests, merged) is kept *locally* (gitignored, not published). It's the breadcrumb
+  trail that let a fresh session pick up exactly where the last one left off.
 - **Project memory + `CONTEXT.md`** — durable facts (architecture, decisions, gotchas) live in
   [`CONTEXT.md`](../CONTEXT.md) so they never have to be re-derived.
 

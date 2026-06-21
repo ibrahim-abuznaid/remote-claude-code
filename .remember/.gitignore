@@ -1,4 +1,0 @@
-# Track the markdown handoff journals (they document the AI-assisted workflow);
-# ignore only the runtime cruft.
-logs/
-tmp/
