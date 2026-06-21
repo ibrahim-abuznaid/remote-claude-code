@@ -3,7 +3,8 @@
 A **chat app** to your machine's Claude Code — a friendlier sibling to the ttyd terminal,
 with a polished **responsive UI that works on phone *and* desktop**. Streaming chat,
 collapsible tool cards, cross-device session resume, a compact auto-refreshed project digest,
-push notifications, image upload, an **in-app file browser + editor**, and a multi-project
+push notifications, image upload, an **in-app file browser + editor**, **full-text chat
+search**, a **per-conversation model picker**, **Markdown export**, and a multi-project
 switcher. Runs **fully autonomously** (no approval prompts) behind a catastrophic-command
 safety net.
 
@@ -30,7 +31,7 @@ A warm-light theme: paper background `#F4EFE7`, coral `#D97757` accent, self-hos
 container queries** (~860px breakpoint): on desktop a persistent sidebar + a centered, readable
 chat column; on phone an off-canvas drawer + full-bleed chat. Markdown (headings, lists, links,
 copyable code blocks, diffs) is rendered by `web/md.js`. Light theme only; honors
-`prefers-reduced-motion`. The service worker (`web/sw.js`, cache `pocket-v4`) precaches the shell
+`prefers-reduced-motion`. The service worker (`web/sw.js`, cache `pocket-v8`) precaches the shell
 and fonts for offline use.
 
 ## Files view
@@ -44,6 +45,23 @@ the terminal), tap a file to open it, edit text in a plain `<textarea>`, and **S
   (path · bytes · backup — never the file's contents).
 - **Read limits:** files >1 MB and binary files are read-only (binary/large show a Download link;
   images preview inline). Served by `server/files.py` over `/api/files/{list,read,save,raw}`.
+
+## Search · Model picker · Export
+Three quality-of-life features layered on top of the chat:
+- **🔍 Search chats** (drawer button) — full-text search across **every** conversation's
+  messages. Case-insensitive substring match (LIKE metacharacters `%`/`_` are escaped, so they
+  match literally); results show the chat title, a highlighted snippet around the hit, project
+  and relative time; tap a result to jump straight into that conversation. Backed by
+  `store.search_messages` over `GET /api/search?q=…`.
+- **🧠 Model picker** (topbar pill) — pick the model **per conversation**: *Default* (account
+  default), *Opus*, *Sonnet*, or *Haiku* — e.g. Haiku for quick lookups, Opus for hard problems.
+  The choice is persisted on the conversation (a nullable `model` column, added by an idempotent
+  migration in `store.init`) and passed straight to the Agent SDK's `ClaudeAgentOptions(model=…)`
+  on the next turn. `POST /api/conversations/{id}/model` (allow-listed; `null` resets to default).
+- **⬇️ Export chat** (drawer button) — download the current conversation as a clean, self-contained
+  **Markdown** file (title, project, model, then each turn with the assistant's text and a compact
+  "Tools used" list — never the raw tool output). `GET /api/conversations/{id}/export` streams it
+  as a `text/markdown` attachment; rendered by `server/export.py`.
 
 ## Manage
 ```bash
@@ -63,6 +81,7 @@ sudo tailscale funnel --https=8443 off           # unpublish (terminal :443 unaf
 | `server/agent.py` | drives claude-agent-sdk; RunManager (decoupled runs + push) |
 | `server/digest.py` | compact LLM-free project digest |
 | `server/files.py` | Files-view backend: list dir, read/write file, raw bytes; save writes a timestamped `.bak` then overwrites (audited) |
+| `server/export.py` | Renders a conversation to clean Markdown for the Export button |
 | `server/safety.py` | catastrophic-command denylist (the only block) |
 | `server/store.py` | SQLite persistence |
 | `server/auth.py` · `push.py` · `projects.py` · `config.py` | login, web-push, discovery, config |

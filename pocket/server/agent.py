@@ -155,6 +155,7 @@ class RunManager:
             return
         project_path = conv["project_path"]
         resume = conv.get("claude_session_id") or None
+        model = conv.get("model")
 
         full_prompt = prompt
         if images:
@@ -173,6 +174,8 @@ class RunManager:
             setting_sources=["project", "user"],
             hooks={"PreToolUse": [HookMatcher(hooks=[self._safety_hook(run)])]},
         )
+        if model:
+            opt_kwargs["model"] = model
         if config.CLAUDE_CLI.exists():
             opt_kwargs["cli_path"] = str(config.CLAUDE_CLI)
         options = ClaudeAgentOptions(**opt_kwargs)

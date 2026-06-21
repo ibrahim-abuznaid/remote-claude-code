@@ -10,7 +10,7 @@
 <title>Pocket Claude</title>
 <link rel="manifest" href="/manifest.webmanifest" />
 <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
-<link rel="stylesheet" href="/styles.css?v=7" />
+<link rel="stylesheet" href="/styles.css?v=8" />
 </head>
 <body>
 <div id="app">
@@ -30,7 +30,9 @@
         <ul class="conv-list" id="conv-list"></ul>
       </div>
       <div class="drawer-section drawer-foot">
+        <button class="row-btn" id="search-btn">🔍 Search chats</button>
         <button class="row-btn" id="files-btn">🗂 Files</button>
+        <button class="row-btn" id="export-btn">⬇️ Export chat</button>
         <button class="row-btn" id="audit-btn">🛡 Audit log</button>
         <button class="row-btn" id="push-btn">🔔 Enable notifications</button>
         <button class="row-btn" id="digest-btn">🗺 View project context</button>
@@ -48,6 +50,7 @@
           <span class="proj-branch" id="proj-branch"></span>
         </button>
         <div class="main-title only-desktop" id="main-title"></div>
+        <button class="model-pill" id="model-btn" title="Model for this chat"><span id="model-label">Auto</span></button>
         <div class="ctx-meter" id="ctx-meter" title="Context window usage">
           <svg viewBox="0 0 36 36" class="ctx-ring"><circle class="ctx-bg" id="ctx-bg" cx="18" cy="18" r="15.9"/>
             <circle class="ctx-fg" id="ctx-fg" cx="18" cy="18" r="15.9"/></svg>
@@ -99,8 +102,8 @@
     </div>
   </div>
 </div>
-<script src="/md.js?v=7"></script>
-<script src="/debug.js?v=7"></script>
-<script src="/app.js?v=7"></script>
+<script src="/md.js?v=8"></script>
+<script src="/debug.js?v=8"></script>
+<script src="/app.js?v=8"></script>
 </body>
 </html>

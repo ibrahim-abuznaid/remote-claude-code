@@ -15,11 +15,13 @@ from fastapi.responses import (
 )
 from fastapi.staticfiles import StaticFiles
 
-from . import agent, auth, config, debugdump, digest, files, projects, push, store
+from . import agent, auth, config, debugdump, digest, export, files, projects, push, store
 
 # Disable public API docs — this endpoint guards full machine control, so we
 # don't advertise the route map. Endpoints still require auth regardless.
 app = FastAPI(title="Pocket Claude", docs_url=None, redoc_url=None, openapi_url=None)
+
+ALLOWED_MODELS = {"opus", "sonnet", "haiku"}  # None / "" = account default
 
 
 @app.on_event("startup")
@@ -260,6 +262,18 @@ def api_messages(conv_id: int, _: bool = Depends(require_auth)):
     }
 
 
+@app.get("/api/conversations/{conv_id}/export")
+def api_export(conv_id: int, _: bool = Depends(require_auth)):
+    res = export.conversation_markdown(conv_id)
+    if res is None:
+        raise HTTPException(status_code=404, detail="not found")
+    filename, text = res
+    return Response(
+        content=text, media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
 @app.delete("/api/conversations/{conv_id}")
 def api_delete_conv(conv_id: int, _: bool = Depends(require_auth)):
     store.delete_conversation(conv_id)
@@ -269,6 +283,25 @@ def api_delete_conv(conv_id: int, _: bool = Depends(require_auth)):
 @app.post("/api/conversations/{conv_id}/stop")
 async def api_stop(conv_id: int, _: bool = Depends(require_auth)):
     return {"stopped": await agent.manager.stop(conv_id)}
+
+
+@app.post("/api/conversations/{conv_id}/model")
+async def api_set_model(conv_id: int, request: Request, _: bool = Depends(require_auth)):
+    body = await request.json()
+    model = (body or {}).get("model") or None
+    if model is not None and model not in ALLOWED_MODELS:
+        raise HTTPException(status_code=400, detail="invalid model")
+    if not store.get_conversation(conv_id):
+        raise HTTPException(status_code=404, detail="not found")
+    store.set_model(conv_id, model)
+    return {"ok": True, "model": model}
+
+
+# ---------- search ----------
+
+@app.get("/api/search")
+def api_search(q: str, _: bool = Depends(require_auth)):
+    return {"results": store.search_messages(q)}
 
 
 # ---------- audit ----------

@@ -22,8 +22,18 @@
 
   const state = {
     projects: [], project: null, convs: [], convId: null,
-    ws: null, running: false, attachments: [], turn: null,
+    ws: null, running: false, attachments: [], turn: null, model: null,
   };
+
+  // ---------- model picker ----------
+  const MODELS = [
+    { id: null, label: "Default", sub: "account default" },
+    { id: "opus", label: "Opus", sub: "most capable" },
+    { id: "sonnet", label: "Sonnet", sub: "balanced" },
+    { id: "haiku", label: "Haiku", sub: "fastest" },
+  ];
+  const modelShort = (id) =>
+    id ? id.charAt(0).toUpperCase() + id.slice(1) : "Auto";
 
   // ---------- utilities ----------
   const esc = (s) => s.replace(/[&<>"']/g, (c) =>
@@ -250,6 +260,8 @@
     state.convId = id; state.turn = null; chat.innerHTML = "";
     const { conversation, messages, active } = await api(`/api/conversations/${id}/messages`);
     setMainTitle(conversation && conversation.title);
+    state.model = (conversation && conversation.model) || null;
+    setModelChip();
     messages.forEach((m) => {
       if (m.role === "user") userBubble(m.content, (m.meta && m.meta.images) || []);
       else if (m.role === "assistant") renderHistoryAssistant(m);
@@ -589,6 +601,117 @@
     });
   }
 
+  // ---------- search ----------
+  // Escape HTML first, then wrap case-insensitive matches of `query` in <mark>.
+  // Operating on the already-escaped string keeps user content safe; the only
+  // raw HTML we ever inject is our own <mark> tags.
+  function highlight(text, query) {
+    const safe = esc(text);
+    if (!query) return safe;
+    const needle = query.toLowerCase();
+    let out = "", i = 0;
+    const lower = safe.toLowerCase();
+    while (i < safe.length) {
+      const at = lower.indexOf(needle, i);
+      if (at < 0) { out += safe.slice(i); break; }
+      out += safe.slice(i, at) + "<mark>" + safe.slice(at, at + needle.length) + "</mark>";
+      i = at + needle.length;
+    }
+    return out;
+  }
+
+  function relTime(sec) {
+    const diff = Date.now() / 1000 - sec;
+    if (diff < 60) return "just now";
+    if (diff < 3600) return Math.floor(diff / 60) + "m ago";
+    if (diff < 86400) return Math.floor(diff / 3600) + "h ago";
+    if (diff < 604800) return Math.floor(diff / 86400) + "d ago";
+    return new Date(sec * 1000).toLocaleDateString();
+  }
+
+  function showSearch() {
+    openModal("🔍 Search chats",
+      `<input id="search-input" class="search-input" placeholder="Search all conversations…" autocomplete="off">` +
+      `<div id="search-results"></div>`);
+    const input = $("search-input");
+    const results = $("search-results");
+    let timer;
+    input.addEventListener("input", () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => runSearch(input.value.trim(), results), 200);
+    });
+    input.focus();
+  }
+
+  async function runSearch(query, results) {
+    if (!query) { results.innerHTML = ""; return; }
+    let data;
+    try { data = await api(`/api/search?q=${encodeURIComponent(query)}`); }
+    catch { return; }
+    const rows = data.results || [];
+    if (!rows.length) {
+      results.innerHTML = `<div class="sr-none">No matches.</div>`;
+      return;
+    }
+    results.innerHTML = "";
+    rows.forEach((r) => {
+      const proj = (r.project_path || "").split("/").filter(Boolean).pop() || "";
+      const row = elem("div", "search-result",
+        `<div class="sr-title">${esc(r.title || "New chat")}</div>` +
+        `<div class="sr-snip">${highlight(r.snippet || "", query)}</div>` +
+        `<div class="sr-meta">${esc(proj)} · ${esc(relTime(r.created_at))}</div>`);
+      row.addEventListener("click", () => {
+        openConv(r.conversation_id);
+        $("modal-scrim").hidden = true;
+        closeDrawer();
+      });
+      results.appendChild(row);
+    });
+  }
+
+  // ---------- export ----------
+  function exportChat() {
+    if (!state.convId) { toast("Open a conversation first"); return; }
+    const a = document.createElement("a");
+    a.href = `/api/conversations/${state.convId}/export`;
+    a.setAttribute("download", "");
+    document.body.appendChild(a); a.click(); a.remove();
+    toast("Exporting…");
+  }
+
+  // ---------- model chip + picker ----------
+  function setModelChip() {
+    const el = $("model-label"); if (!el) return;
+    el.textContent = modelShort(state.model);
+    $("model-btn").classList.toggle("on", !!state.model);
+  }
+
+  function showModelPicker() {
+    if (!state.convId) { toast("Open a chat first"); return; }
+    const html = MODELS.map((m) =>
+      `<div class="model-opt${(m.id || null) === state.model ? " active" : ""}" data-model="${m.id == null ? "" : m.id}">` +
+      `<span class="mo-label">${esc(m.label)}</span>` +
+      `<span class="mo-sub">${esc(m.sub)}</span></div>`).join("");
+    openModal("🧠 Model for this chat", html);
+    $("modal-body").querySelectorAll(".model-opt").forEach((row) => {
+      row.addEventListener("click", async () => {
+        const raw = row.getAttribute("data-model");
+        const id = raw || null;
+        const m = MODELS.find((x) => (x.id || null) === id) || MODELS[0];
+        try {
+          await api(`/api/conversations/${state.convId}/model`, {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ model: id }),
+          });
+        } catch { toast("Could not set model"); return; }
+        state.model = id;
+        setModelChip();
+        $("modal-scrim").hidden = true;
+        toast("Model → " + m.label);
+      });
+    });
+  }
+
   // ---------- drawer ----------
   const drawer = $("drawer"), scrim = $("scrim");
   function openDrawer() { drawer.classList.add("open"); scrim.hidden = false; }
@@ -598,15 +721,18 @@
   scrim.onclick = closeDrawer;
   $("new-chat").onclick = () => { newConv(); closeDrawer(); };
   $("files-btn").onclick = openFiles;
+  $("export-btn").onclick = () => { exportChat(); closeDrawer(); };
   $("files-close").addEventListener("click", closeFiles);
   $("files-edclose").addEventListener("click", () => { if (confirmDiscard()) showFileList(); });
   $("files-save").addEventListener("click", saveFile);
   window.addEventListener("beforeunload", (e) => { if (filesState.dirty) { e.preventDefault(); e.returnValue = ""; } });
   $("browse-btn").onclick = () => { closeDrawer(); openFolderBrowser(); };
+  $("search-btn").onclick = () => { showSearch(); closeDrawer(); };
   $("audit-btn").onclick = () => { showAudit(); closeDrawer(); };
   $("digest-btn").onclick = () => { showDigest(); closeDrawer(); };
   $("debug-btn").onclick = () => { showDebugModal(); closeDrawer(); };
   $("push-btn").onclick = enablePush;
+  $("model-btn").onclick = showModelPicker;
   $("logout-btn").onclick = async () => { await api("/api/logout", { method: "POST" }); location.href = "/login"; };
 
   // ---------- composer wiring ----------
