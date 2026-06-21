@@ -10,7 +10,7 @@
 ## What to build
 
 The final human verification pass. After all implementation slices are deployed,
-open `https://claude-box.tail63be2c.ts.net:8443` on **both a phone and a PC** and
+open `https://claude-box.your-tailnet.ts.net:8443` on **both a phone and a PC** and
 confirm the refresh end-to-end. Hard-reload once (or DevTools → Application → Service
 Workers → Update) to clear the old `pocket-v3` service worker.
 

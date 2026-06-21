@@ -23,7 +23,7 @@ These apply to **every** task:
 - **Deploy = restart the user service:** `systemctl --user restart claude-pocket.service` (no auto-reload). The service worker is network-first, so a normal reload picks up new CSS/JS once the cache version is bumped.
 - **Local visual preview** of static files uses a Python server on the Tailscale interface (the real data-backed app must be previewed via the live service on `:8443`):
   `python3 -m http.server 7691 --bind 100.88.31.72 --directory /home/ibrahim/projects/remote-claude/pocket/web`
-  then open `http://claude-box.tail63be2c.ts.net:7691/<file>` on phone/PC (network commands need `dangerouslyDisableSandbox: true`).
+  then open `http://claude-box.your-tailnet.ts.net:7691/<file>` on phone/PC (network commands need `dangerouslyDisableSandbox: true`).
 - This repo is **not** a git repository, so there are no commit steps. Each task ends with a verification checkpoint instead.
 
 ---
@@ -151,7 +151,7 @@ Serve and open (network — `dangerouslyDisableSandbox: true`):
 ```bash
 python3 -m http.server 7691 --bind 100.88.31.72 --directory /home/ibrahim/projects/remote-claude/pocket/web
 ```
-Open `http://claude-box.tail63be2c.ts.net:7691/__mdtest.html`.
+Open `http://claude-box.your-tailnet.ts.net:7691/__mdtest.html`.
 Expected: page errors / "0/11 PASS" (because `/md.js` 404s). **Human checkpoint: confirm it is NOT all-pass yet.**
 
 - [ ] **Step 3: Implement `md.js`**
@@ -243,7 +243,7 @@ Create `pocket/web/md.js`:
 
 - [ ] **Step 4: Re-run the harness — confirm all pass**
 
-Reload `http://claude-box.tail63be2c.ts.net:7691/__mdtest.html`.
+Reload `http://claude-box.your-tailnet.ts.net:7691/__mdtest.html`.
 Expected: **"11/11 PASS"** in green. **Human checkpoint required.** If any fail, fix `md.js` and reload.
 
 - [ ] **Step 5: Rewire `app.js` to use `PocketMd.formatMd`**
@@ -835,7 +835,7 @@ Expected: `/` may be `200` (logged-in cookie) or a redirect to `/login`; all ass
 
 - [ ] **Step 5: Human visual verification (REQUIRED checkpoint)**
 
-Ask Ibrahim to open `https://claude-box.tail63be2c.ts.net:8443` and confirm on **both phone and PC** (hard-reload once to clear the old service worker — or in dev tools, Application → Service Workers → Update):
+Ask Ibrahim to open `https://claude-box.your-tailnet.ts.net:8443` and confirm on **both phone and PC** (hard-reload once to clear the old service worker — or in dev tools, Application → Service Workers → Update):
 
   - [ ] Warm light theme everywhere; Fraunces headings/brand visible (not Times).
   - [ ] **Phone:** drawer opens via ☰, slides + scrim; chat full-bleed; composer pill; send→stop morph while running.

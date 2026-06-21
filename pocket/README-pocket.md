@@ -9,8 +9,8 @@ switcher. Runs **fully autonomously** (no approval prompts) behind a catastrophi
 safety net.
 
 ## URLs
-- **App:** `https://claude-box.tail63be2c.ts.net:8443` (Funnel :8443 → 127.0.0.1:7682)
-- Terminal (unchanged): `https://claude-box.tail63be2c.ts.net` (:443 → 7681)
+- **App:** `https://claude-box.your-tailnet.ts.net:8443` (Funnel :8443 → 127.0.0.1:7682)
+- Terminal (unchanged): `https://claude-box.your-tailnet.ts.net` (:443 → 7681)
 - Login: password in `../.password` (same as the terminal).
 
 ## Architecture

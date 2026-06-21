@@ -830,7 +830,7 @@ Expected: JSON `{"path": "...", "parent": "...", "entries": [...]}` for `$HOME`.
 
 - [ ] **Step 6: Manual UI verification (Ibrahim, on phone + desktop)**
 
-Open `https://claude-box.tail63be2c.ts.net:8443`, then confirm:
+Open `https://claude-box.your-tailnet.ts.net:8443`, then confirm:
 - [ ] "🗂 Files" appears in the sidebar; tapping it opens the full-screen view at the current project.
 - [ ] Tapping folders descends; ".." goes up; dotfiles show, `node_modules`/`.git` don't.
 - [ ] Tapping a text file opens the editor; editing shows the ● dirty dot; **Save** writes and toasts "Saved · .bak written".

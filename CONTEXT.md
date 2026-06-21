@@ -21,7 +21,7 @@ phone or another (Windows) PC — through a web browser.
 phone / PC browser
       │  HTTPS
       ▼
-https://claude-box.tail63be2c.ts.net      ← Tailscale Funnel (public edge)
+https://claude-box.your-tailnet.ts.net      ← Tailscale Funnel (public edge)
       │  proxies to
       ▼
 127.0.0.1:7681                            ← ttyd (password-protected, localhost-only)
@@ -30,8 +30,8 @@ https://claude-box.tail63be2c.ts.net      ← Tailscale Funnel (public edge)
 tmux session "claude"  →  you type `claude`   (persists across disconnects)
 ```
 
-- **Public URL:** `https://claude-box.tail63be2c.ts.net`
-  - Tailscale node `claude-box`, tailnet `tail63be2c.ts.net`, account `ibrahimabuznaid2004@`.
+- **Public URL:** `https://claude-box.your-tailnet.ts.net`
+  - Tailscale node `claude-box`, tailnet `your-tailnet.ts.net`, account `your-account@`.
 - **Login:** user `ibrahim`, password in `./.password` (20 random chars). `ttyd` HTTP basic-auth.
 - **ttyd** runs as a systemd **user** service `ttyd-claude.service` (see `ttyd-claude.service`
   here for a reference copy; the live unit is at `~/.config/systemd/user/ttyd-claude.service`).
@@ -101,7 +101,7 @@ multi-project switcher. Lives in `pocket/` — see `pocket/README-pocket.md` for
 phone/PC browser (installable PWA)
       │  HTTPS
       ▼
-https://claude-box.tail63be2c.ts.net:8443   ← Tailscale Funnel 2nd port (terminal stays on :443)
+https://claude-box.your-tailnet.ts.net:8443   ← Tailscale Funnel 2nd port (terminal stays on :443)
       │  proxies to
       ▼
 127.0.0.1:7682                              ← FastAPI/uvicorn, systemd user svc `claude-pocket.service`

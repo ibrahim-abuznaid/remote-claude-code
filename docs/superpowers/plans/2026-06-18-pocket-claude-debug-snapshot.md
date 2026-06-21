@@ -713,7 +713,7 @@ Expected: `active`.
 
 - [ ] **Step 5: Manual smoke test (end-to-end)**
 
-1. Open the app: `https://claude-box.tail63be2c.ts.net:8443`, log in, open (or create) a conversation.
+1. Open the app: `https://claude-box.your-tailnet.ts.net:8443`, log in, open (or create) a conversation.
 2. Open the browser DevTools console and run:
    ```js
    PocketDebug.init(() => ({ convId: 1 }));   // use a real conversation id
