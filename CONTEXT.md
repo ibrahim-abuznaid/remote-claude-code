@@ -169,6 +169,11 @@ a2a_service  →  RunManager  →  claude-agent-sdk  →  `claude` CLI
                store (SQLite)   safety.py + audit log
 ```
 
+`stateless_http=True` means the MCP layer keeps no per-connection session state: each
+request is self-contained, so callers don't hold a sticky MCP session. Multi-turn
+*conversation* state lives in the `store` (keyed by `session_id`), not in the HTTP layer —
+which is why a run survives a dropped connection and any caller with the token can resume it.
+
 ### Auth — shared bearer token
 
 A single secret bearer token lives in **`pocket/.a2a-token`** (gitignored, mode 600,
@@ -201,7 +206,7 @@ claude mcp add --transport http claude-box \
 |------|-----------|-------------|
 | `ask` | `ask(task, project?, model?, wait_seconds=60)` | One-call delegate: opens a session, sends the task, polls up to `wait_seconds` (clamped to 120 s). Returns `{session_id, status, reply}` if done in time, `{session_id, status:"running"}` if not — caller can `poll` to completion. |
 | `open_session` | `open_session(project?, title?, model?)` | Open a multi-turn session; returns `{session_id}`. |
-| `send` | `send(session_id, text)` | Start a turn in the background; returns `{status:"running"}` immediately, or `{status:"busy"}` if a turn is already active. |
+| `send` | `send(session_id, text)` | Start a turn in the background; returns `{status:"running"}` immediately, or `{status:"busy", session_id}` if a turn is already active (the prompt is not dropped — poll/await the active turn, then re-send). |
 | `poll` | `poll(session_id, since?)` | Read incremental progress via a cursor. Returns `{status, new_text, new_events, done, cursor}`. Pass the previous `cursor` as `since` to avoid duplicates. |
 | `get_transcript` | `get_transcript(session_id)` | Full ordered message history: `{messages:[...]}`. |
 | `list_sessions` | `list_sessions()` | All A2A sessions for this token: `{sessions:[{id, title, project, status, updated_at}]}`. |
