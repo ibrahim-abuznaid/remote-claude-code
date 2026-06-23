@@ -25,6 +25,7 @@ SCRATCH_DIR = POCKET_DIR / "scratch"          # uploaded images, gitignored
 DEBUG_DUMP_DIR = POCKET_DIR / "debug-dumps"   # debug snapshots, gitignored
 SIGNING_KEY_FILE = POCKET_DIR / ".signing.key"  # HMAC cookie key, gitignored
 VAPID_FILE = POCKET_DIR / ".vapid.json"        # web-push keys, gitignored
+A2A_TOKEN_FILE = POCKET_DIR / ".a2a-token"     # bearer token for the A2A MCP bridge, gitignored
 
 # --- auth ---
 PASSWORD_FILE = REPO_ROOT / ".password"        # reuse the terminal's password

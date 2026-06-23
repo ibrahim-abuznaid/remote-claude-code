@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import time
 import uuid
 from pathlib import Path
+from typing import AsyncIterator
 
 from fastapi import (
     Cookie, Depends, FastAPI, File, Form, HTTPException, Request, UploadFile,
@@ -14,19 +16,44 @@ from fastapi.responses import (
     FileResponse, JSONResponse, RedirectResponse, Response,
 )
 from fastapi.staticfiles import StaticFiles
+from starlette.routing import Route
 
-from . import agent, auth, config, debugdump, digest, export, files, projects, push, store
+from . import (
+    a2a_mcp, agent, auth, config, debugdump, digest, export, files, projects,
+    push, store,
+)
+
+# Build the bearer-gated MCP ASGI app once at import time. This also lazily
+# creates the Streamable-HTTP session manager that `lifespan` below runs.
+_mcp_app = a2a_mcp.build_asgi_app()
+
+
+@contextlib.asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    # Existing Pocket startup: open + migrate the SQLite store.
+    store.init()
+    # Run the MCP session manager for the lifetime of the app (mounted sub-apps'
+    # own lifespans are not run by the parent, so we run it here explicitly).
+    async with a2a_mcp.lifespan():
+        yield
+
 
 # Disable public API docs — this endpoint guards full machine control, so we
 # don't advertise the route map. Endpoints still require auth regardless.
-app = FastAPI(title="Pocket Claude", docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(
+    title="Pocket Claude",
+    docs_url=None, redoc_url=None, openapi_url=None,
+    lifespan=lifespan,
+)
+
+# A2A agent-to-agent MCP bridge, gated by a bearer token (see server/a2a_mcp.py).
+# A Route (not Mount) at exactly "/mcp": Mount("/mcp", ...) 307-redirects "/mcp"
+# -> "/mcp/", but the raw MCP ASGI app must be served at the exact path "/mcp".
+# Starlette treats a non-function (class-instance) endpoint as a raw ASGI app and
+# allows all methods, which Streamable HTTP (POST/GET/DELETE) needs.
+app.router.routes.append(Route("/mcp", endpoint=_mcp_app))
 
 ALLOWED_MODELS = {"opus", "sonnet", "haiku"}  # None / "" = account default
-
-
-@app.on_event("startup")
-def _startup() -> None:
-    store.init()
 
 
 # ---------- helpers ----------

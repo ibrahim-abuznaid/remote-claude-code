@@ -2,6 +2,7 @@
 .password
 pocket/.signing.key
 pocket/.vapid.json
+pocket/.a2a-token
 pocket/pocket.db
 pocket/pocket.db-wal
 pocket/pocket.db-shm
