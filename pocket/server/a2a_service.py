@@ -278,7 +278,7 @@ async def ask(task: str, project: Optional[str] = None, model: Optional[str] = N
     Otherwise return ``{"session_id", "status": "running"}`` so the caller can
     ``poll`` the same session to completion (its run keeps going in the background).
     """
-    deadline = asyncio.get_event_loop().time() + _clamp_wait(wait_seconds)
+    deadline = asyncio.get_running_loop().time() + _clamp_wait(wait_seconds)
     session_id = open(project=project, model=model, caller="ask")["session_id"]
     started = send(session_id, task)
     if started.get("status") == "busy":  # brand-new session -> shouldn't happen
@@ -292,6 +292,6 @@ async def ask(task: str, project: Optional[str] = None, model: Optional[str] = N
                 "status": run.status,
                 "reply": _text_from_events(run.events),
             }
-        if asyncio.get_event_loop().time() >= deadline:
+        if asyncio.get_running_loop().time() >= deadline:
             return {"session_id": session_id, "status": "running"}
         await asyncio.sleep(_POLL_INTERVAL)
