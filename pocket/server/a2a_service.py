@@ -159,7 +159,13 @@ def poll(session_id: int, since: Optional[int] = None) -> dict:
 
 
 def _poll_fallback(session_id: int, conv: dict, start: int) -> dict:
-    """No live run: derive a terminal result from the persisted transcript."""
+    """No live run: derive a terminal result from the persisted transcript.
+
+    Uses "done" as the default status (contrast with _derive_status which
+    defaults to "idle"): here we know a run existed but its in-memory state
+    was lost (e.g. process restart), so "done" is the safest terminal status.
+    _derive_status uses "idle" for sessions that never had a run at all.
+    """
     messages = store.get_messages(session_id)
     last_assistant = next(
         (m for m in reversed(messages) if m["role"] == "assistant"), None

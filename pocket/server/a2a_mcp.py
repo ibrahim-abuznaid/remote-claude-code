@@ -137,7 +137,7 @@ def list_sessions() -> dict:
 
 
 @server.tool()
-async def stop_session(session_id: int) -> dict:
+async def stop(session_id: int) -> dict:
     """Interrupt an in-progress turn.
 
     Returns ``{"stopped": true}`` if the run was interrupted, ``{"stopped":

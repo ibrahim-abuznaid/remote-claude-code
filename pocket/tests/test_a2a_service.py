@@ -492,13 +492,20 @@ def test_stop_unknown_session_returns_stopped_false_no_raise(svc):
 def test_second_send_reuses_conv_id_and_session_id(svc):
     """A second send to an existing session creates no new conversation.
 
-    Prove the resume path:
+    This test proves the resume path at the SERVICE layer only:
     1. open() + send() → conv_id N is created.
     2. Store the claude_session_id on conv N (simulates agent._execute writing it back).
     3. The conv is no longer active (FakeRun finished).
-    4. A second send() against the same session_id reuses conv N (no new row).
-    5. manager._execute would read conv["claude_session_id"] and pass it as resume=.
-       We verify the stored value is still there (the service doesn't clear it).
+    4. A second send() against the same session_id reuses conv N (no new row) and
+       calls manager.start with the SAME conv_id (= the A2A session_id).
+    5. The stored claude_session_id is preserved across the second send (the service
+       does not clear it), so agent._execute can read it and pass it as resume=.
+
+    NOTE: that _execute actually reads conv["claude_session_id"] and passes it as
+    resume= to the SDK — and that this causes real context retention across turns —
+    is verified by HITL QA (issue 010), NOT here, because FakeManager.start does not
+    accept or forward a resume token by design. This test only asserts the service
+    layer bookkeeping is correct.
     """
     service, mgr, proj = svc
     sid = service.open()["session_id"]
@@ -513,12 +520,12 @@ def test_second_send_reuses_conv_id_and_session_id(svc):
     service.send(sid, "second prompt")
     after_conv_count = len(store.list_conversations())
 
-    # No new conversation was created.
+    # (a) No new conversation was created; manager.start was called with the same conv_id.
     assert after_conv_count == before_conv_count
-    # The stored claude_session_id is still the same (service doesn't erase it).
+    second_call = mgr.start_calls[-1]
+    assert second_call[0] == sid, "second send must reuse the same conv_id, not open a new one"
+    assert second_call[1] == "second prompt"
+
+    # (b) The stored claude_session_id is still the same (service doesn't erase it).
     conv = store.get_conversation(sid)
     assert conv["claude_session_id"] == fake_claude_sid
-    # A second start_call was made for the same conv_id.
-    second_call = mgr.start_calls[-1]
-    assert second_call[0] == sid
-    assert second_call[1] == "second prompt"
