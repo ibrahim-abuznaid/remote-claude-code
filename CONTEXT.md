@@ -140,3 +140,112 @@ claude-agent-sdk → `claude` CLI (subscription OAuth, no API key)  cwd = select
   PWA in `pocket/web/` (`index.html`, `styles.css`, `app.js`, `md.js` markdown renderer, `fonts/`,
   `sw.js` cache `pocket-v8`), served by explicit FastAPI routes incl. a `/fonts` mount + `/md.js`.
   Light theme only; respects `prefers-reduced-motion`.
+
+## Agent-to-Agent (A2A) — remote MCP bridge (added 2026-06-23)
+
+A **remote MCP server** that lets another Claude instance delegate work to the Claude Code
+running on this box. Register it once from any Claude Code CLI, Agent-SDK script, or peer
+machine and its tools appear in every future session — no copy-pasting context, no re-setup.
+
+### Architecture
+
+The MCP server is **mounted in-process** inside the existing Pocket app as a
+`FastMCP` Streamable-HTTP app at `/mcp`. It shares the `RunManager`, the SQLite store,
+the `safety.py` hook, and the audit log with Pocket — no separate process, no new port,
+no new Funnel config. Requests arrive via the **existing** Tailscale Funnel at
+`:8443/mcp`.
+
+```
+remote Claude (laptop / script / peer box)
+      │  HTTPS  Authorization: Bearer <token>
+      ▼
+https://claude-box.your-tailnet.ts.net:8443/mcp   ← same Funnel as Pocket
+      │  BearerGate middleware (401 before any MCP handshake)
+      ▼
+FastMCP Streamable-HTTP  (stateless_http=True, mounted at /mcp)
+      │  thin tool adapters
+      ▼
+a2a_service  →  RunManager  →  claude-agent-sdk  →  `claude` CLI
+               store (SQLite)   safety.py + audit log
+```
+
+### Auth — shared bearer token
+
+A single secret bearer token lives in **`pocket/.a2a-token`** (gitignored, mode 600,
+auto-generated on first run — you never invent or commit it). The `BearerGate` ASGI
+middleware validates it with constant-time comparison and returns **401** for any
+missing or wrong token **before** any MCP handshake or tool execution starts.
+
+**Optional host allowlist:** set `POCKET_A2A_ALLOWED_HOSTS` to a comma-separated list
+of hostnames to enable DNS-rebinding protection on the `/mcp` mount. When unset
+(default), Host-header validation is disabled so the Tailscale Funnel's public hostname
+works without committing it. The bearer token is the primary auth boundary either way.
+
+### Remote setup (one-time, copy-paste)
+
+Read the token once:
+```bash
+cat pocket/.a2a-token
+```
+
+Register from the remote Claude Code CLI:
+```bash
+claude mcp add --transport http claude-box \
+  https://claude-box.your-tailnet.ts.net:8443/mcp \
+  --header "Authorization: Bearer <token from pocket/.a2a-token>"
+```
+
+### The 8-tool MCP surface
+
+| Tool | Signature | What it does |
+|------|-----------|-------------|
+| `ask` | `ask(task, project?, model?, wait_seconds=60)` | One-call delegate: opens a session, sends the task, polls up to `wait_seconds` (clamped to 120 s). Returns `{session_id, status, reply}` if done in time, `{session_id, status:"running"}` if not — caller can `poll` to completion. |
+| `open_session` | `open_session(project?, title?, model?)` | Open a multi-turn session; returns `{session_id}`. |
+| `send` | `send(session_id, text)` | Start a turn in the background; returns `{status:"running"}` immediately, or `{status:"busy"}` if a turn is already active. |
+| `poll` | `poll(session_id, since?)` | Read incremental progress via a cursor. Returns `{status, new_text, new_events, done, cursor}`. Pass the previous `cursor` as `since` to avoid duplicates. |
+| `get_transcript` | `get_transcript(session_id)` | Full ordered message history: `{messages:[...]}`. |
+| `list_sessions` | `list_sessions()` | All A2A sessions for this token: `{sessions:[{id, title, project, status, updated_at}]}`. |
+| `list_projects` | `list_projects()` | Discovered project folders: `{projects:[...], default}`. Pass a path from here to `open_session`/`ask`. |
+| `stop` | `stop(session_id)` | Interrupt an active turn. Returns `{stopped: true/false}` (no error if already idle). |
+
+### Sessions as conversations
+
+A2A sessions are ordinary `source='a2a'` conversations in the same SQLite store as
+Pocket chats. They appear in the Pocket sidebar with a **🔗 A2A badge** so they're
+distinguishable from your own chats. You can open one in Pocket, watch the run stream
+live, and send your own message to intervene — exactly like a Pocket session, because
+it is one.
+
+### Safety and audit reuse
+
+A2A runs pass through the **same** `safety.py` catastrophic-command denylist and
+`store.add_audit` log as Pocket runs. The `RunManager`'s `_MAX_CONCURRENT=3` budget is
+shared; no separate limiter is needed. A completed A2A run fires the existing push
+notification (the run has no WebSocket subscribers, so the push triggers automatically).
+
+### Deploying / verifying
+
+**Deploy** (after any code change):
+```bash
+systemctl --user restart claude-pocket.service
+```
+No new unit, no new Funnel port — restart is the entire deploy.
+
+**Smoke checks** (run by the operator after deploy — issue 010 HITL):
+- MCP `initialize` POST to `/mcp` with a valid bearer token → 200 + valid JSON
+- Same POST with a bad or absent token → **401**
+- Asset routes (`/`, `/app.js`, `/styles.css`, `/sw.js`) still return 200
+
+The in-process integration tests (`pocket/tests/`) already prove the 200/401 + MCP
+handshake behavior; the live restart + curl smoke is the operator's gate (issue 010).
+
+### Phase-2 deferrals (out of scope for v1)
+
+- **Outbound / `delegate`:** this box reaching out to other agents; an agent registry.
+- **Claude.ai web OAuth connector:** the v1 bearer token already serves Claude Code CLI,
+  Agent-SDK scripts, and peer boxes.
+- **Per-caller tokens / revocation:** v1 is a single shared token.
+- **Stricter remote sandbox:** project allowlist / read-only tools for remote callers
+  beyond the standard safety net.
+- **MCP streaming / progress notifications:** v1 uses polling.
+- **MCP resources / prompts:** v1 ships tools only.

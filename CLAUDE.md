@@ -19,6 +19,8 @@ home Ubuntu 24.04 desktop, reachable from any phone/PC. **Read `CONTEXT.md` for 
   after code edits run `systemctl --user restart claude-pocket.service`.
 - Full autonomy (`bypassPermissions`); only `pocket/server/safety.py` blocks catastrophic cmds.
 - Full story: `CONTEXT.md` (Pocket Claude section) + `pocket/README-pocket.md`.
+- **A2A MCP bridge:** `https://claude-box.your-tailnet.ts.net:8443/mcp` (same Funnel). Bearer
+  token in gitignored `pocket/.a2a-token` (auto-generated). Deploy = restart (no new port/unit).
 
 ## Working notes for Claude
 - `sudo` needs a password on this box; ask Ibrahim for it, then feed non-interactively:

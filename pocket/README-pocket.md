@@ -63,6 +63,29 @@ Three quality-of-life features layered on top of the chat:
   "Tools used" list — never the raw tool output). `GET /api/conversations/{id}/export` streams it
   as a `text/markdown` attachment; rendered by `server/export.py`.
 
+## Agent-to-Agent (A2A) — remote MCP bridge
+
+Other Claude instances (a laptop CLI, an Agent-SDK script, a peer box) can delegate work
+here through **8 MCP tools** exposed at `/mcp` over the existing Funnel — no new port,
+no new service. Sessions appear in the Pocket sidebar with a **🔗 A2A badge** and are
+watchable/interruptible live from the app.
+
+**Auth:** a single bearer token in gitignored `pocket/.a2a-token` (auto-generated on first
+run, mode 600). A missing or wrong token gets **401** before any MCP handshake. Safety
+net (`safety.py`) and audit log apply to all A2A runs.
+
+**One-time remote setup:**
+```bash
+claude mcp add --transport http claude-box \
+  https://claude-box.your-tailnet.ts.net:8443/mcp \
+  --header "Authorization: Bearer <token from pocket/.a2a-token>"
+```
+
+**Tools:** `ask` (one-call delegate, bounded wait), `open_session`, `send`, `poll`,
+`get_transcript`, `list_sessions`, `list_projects`, `stop`.
+
+Full story in `CONTEXT.md` → "Agent-to-Agent (A2A)" section.
+
 ## Manage
 ```bash
 systemctl --user status  claude-pocket.service   # health
@@ -85,6 +108,9 @@ sudo tailscale funnel --https=8443 off           # unpublish (terminal :443 unaf
 | `server/safety.py` | catastrophic-command denylist (the only block) |
 | `server/store.py` | SQLite persistence |
 | `server/auth.py` · `push.py` · `projects.py` · `config.py` | login, web-push, discovery, config |
+| `server/a2a_mcp.py` | FastMCP app (8 tools) + BearerGate ASGI middleware; mounted at `/mcp` |
+| `server/a2a_service.py` | deep A2A module: open/send/poll/ask/stop/list over RunManager + store |
+| `server/a2a_auth.py` | bearer-token load/generate/verify (`pocket/.a2a-token`, mode 600) |
 | `web/` | vanilla-JS PWA (no build step): *Claude Warm* theme, responsive container-query layout, `md.js` markdown renderer, full-screen **Files view** (browse/edit/save), self-hosted `fonts/` |
 | `run-pocket.sh` · `claude-pocket.service` | launcher + systemd user unit |
 | `gen_icons.py` | regenerate PWA icons (stdlib only) |
