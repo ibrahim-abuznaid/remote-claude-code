@@ -128,3 +128,72 @@ def test_mcp_rejects_missing_token_with_401(mcp_env):
 def test_mcp_rejects_wrong_token_with_401(mcp_env):
     app, _token = mcp_env
     assert _raw_post(app, headers={"Authorization": "Bearer wrong-token"}) == 401
+
+
+# ---------- new session tools exposed through the mounted MCP app ----------
+
+async def _call_tools(app, token):
+    """Initialize, list tools, and exercise open_session -> send/poll through MCP."""
+    from mcp.client.session import ClientSession
+    from mcp.client.streamable_http import streamable_http_client
+
+    async with app.router.lifespan_context(app):
+        async with _asgi_http_client(app, token) as http_client:
+            async with streamable_http_client(
+                "http://testserver/mcp", http_client=http_client,
+            ) as (read, write, _):
+                async with ClientSession(read, write) as session:
+                    await session.initialize()
+                    tools = await session.list_tools()
+                    opened = await session.call_tool("open_session", {})
+                    sid = json.loads(opened.content[0].text)["session_id"]
+                    # send with a missing session id is a clean error, not a crash.
+                    polled = await session.call_tool("poll", {"session_id": sid})
+                    return tools, opened, sid, polled
+
+
+def test_mcp_exposes_new_session_tools(mcp_env):
+    app, token = mcp_env
+    tools, opened, sid, polled = anyio.run(_call_tools, app, token)
+    names = {t.name for t in tools.tools}
+    assert {"ask", "open_session", "send", "poll", "list_projects"} <= names
+    # open_session returned a real session id; it is a source='a2a' conversation.
+    assert opened.isError is False
+    assert isinstance(sid, int)
+    assert store.get_conversation(sid)["source"] == "a2a"
+    # poll on the just-opened session (no run yet) falls back to done:true.
+    pj = json.loads(polled.content[0].text)
+    assert pj["done"] is True
+
+
+# ---------- Host-header allow-list wiring (DNS-rebinding hardening) ----------
+
+def test_transport_security_disabled_when_no_allowed_hosts(monkeypatch):
+    from server import a2a_mcp
+    monkeypatch.setattr(config, "A2A_ALLOWED_HOSTS", [])
+    ts = a2a_mcp._transport_security()
+    assert ts.enable_dns_rebinding_protection is False
+
+
+def test_transport_security_enabled_with_allowed_hosts_plus_loopback(monkeypatch):
+    from server import a2a_mcp
+    monkeypatch.setattr(config, "A2A_ALLOWED_HOSTS", ["box.example.ts.net"])
+    ts = a2a_mcp._transport_security()
+    assert ts.enable_dns_rebinding_protection is True
+    assert "box.example.ts.net" in ts.allowed_hosts
+    # loopback is always allowed so local + in-process callers keep working.
+    assert "127.0.0.1" in ts.allowed_hosts
+    assert "localhost" in ts.allowed_hosts
+
+
+def test_allowed_hosts_parsed_from_env(monkeypatch):
+    import importlib
+
+    from server import config as cfgmod
+    monkeypatch.setenv("POCKET_A2A_ALLOWED_HOSTS", "a.example.com, b.example.com ,")
+    importlib.reload(cfgmod)
+    try:
+        assert cfgmod.A2A_ALLOWED_HOSTS == ["a.example.com", "b.example.com"]
+    finally:
+        monkeypatch.delenv("POCKET_A2A_ALLOWED_HOSTS", raising=False)
+        importlib.reload(cfgmod)

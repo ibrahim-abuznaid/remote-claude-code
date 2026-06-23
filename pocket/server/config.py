@@ -19,6 +19,17 @@ HOST = "127.0.0.1"
 PORT = 7682  # ttyd terminal is on 7681; Funnel maps :8443 -> here
 WEB_DIR = POCKET_DIR / "web"
 
+# --- A2A MCP bridge ---
+# Optional Host-header allow-list for the /mcp mount (DNS-rebinding protection).
+# Comma-separated hostnames in POCKET_A2A_ALLOWED_HOSTS. When SET, Host validation
+# is enabled for those hosts plus loopback; when UNSET (default), validation stays
+# off so the Tailscale Funnel's public Host keeps working. The bearer token is the
+# primary auth boundary regardless. No hostname is committed here (the live Funnel
+# endpoint was scrubbed for public release).
+A2A_ALLOWED_HOSTS = [
+    h.strip() for h in os.environ.get("POCKET_A2A_ALLOWED_HOSTS", "").split(",") if h.strip()
+]
+
 # --- persistence ---
 DB_PATH = POCKET_DIR / "pocket.db"
 SCRATCH_DIR = POCKET_DIR / "scratch"          # uploaded images, gitignored

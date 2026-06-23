@@ -38,7 +38,9 @@ def init() -> None:
                 title TEXT NOT NULL DEFAULT 'New chat',
                 claude_session_id TEXT,
                 created_at REAL NOT NULL,
-                updated_at REAL NOT NULL
+                updated_at REAL NOT NULL,
+                source TEXT NOT NULL DEFAULT 'pocket',
+                caller TEXT
             );
             CREATE TABLE IF NOT EXISTS messages (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -76,36 +78,52 @@ def init() -> None:
         cols = {r[1] for r in c.execute("PRAGMA table_info(conversations)").fetchall()}
         if "model" not in cols:
             c.execute("ALTER TABLE conversations ADD COLUMN model TEXT")
+        # A2A attribution: who originated the conversation. Existing rows backfill
+        # to 'pocket' via the column default; A2A sessions are created as 'a2a'.
+        if "source" not in cols:
+            c.execute("ALTER TABLE conversations ADD COLUMN source TEXT NOT NULL DEFAULT 'pocket'")
+        if "caller" not in cols:
+            c.execute("ALTER TABLE conversations ADD COLUMN caller TEXT")
         c.commit()
 
 
 # --- conversations ---
 
-def create_conversation(project_path: str, title: str = "New chat") -> int:
+def create_conversation(project_path: str, title: str = "New chat",
+                         source: str = "pocket", caller: Optional[str] = None) -> int:
     now = time.time()
     with _lock:
         c = _connect()
         cur = c.execute(
-            "INSERT INTO conversations(project_path,title,created_at,updated_at) VALUES(?,?,?,?)",
-            (project_path, title, now, now),
+            "INSERT INTO conversations(project_path,title,created_at,updated_at,source,caller) "
+            "VALUES(?,?,?,?,?,?)",
+            (project_path, title, now, now, source, caller),
         )
         c.commit()
         return cur.lastrowid
 
 
-def list_conversations(project_path: Optional[str] = None) -> list[dict]:
+def list_conversations(project_path: Optional[str] = None,
+                       source: Optional[str] = None) -> list[dict]:
+    clauses, params = [], []
+    if project_path:
+        clauses.append("project_path=?")
+        params.append(project_path)
+    if source is not None:
+        clauses.append("source=?")
+        params.append(source)
+    where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
     with _lock:
         c = _connect()
-        if project_path:
-            rows = c.execute(
-                "SELECT * FROM conversations WHERE project_path=? ORDER BY updated_at DESC",
-                (project_path,),
-            ).fetchall()
-        else:
-            rows = c.execute(
-                "SELECT * FROM conversations ORDER BY updated_at DESC"
-            ).fetchall()
+        rows = c.execute(
+            f"SELECT * FROM conversations{where} ORDER BY updated_at DESC", params
+        ).fetchall()
         return [dict(r) for r in rows]
+
+
+def list_a2a_conversations() -> list[dict]:
+    """Conversations originated by remote A2A callers (source='a2a')."""
+    return list_conversations(source="a2a")
 
 
 def get_conversation(conv_id: int) -> Optional[dict]:

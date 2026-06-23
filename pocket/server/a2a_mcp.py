@@ -30,17 +30,36 @@ from mcp.server.fastmcp.server import StreamableHTTPASGIApp
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from . import a2a_auth, config, projects
+from . import a2a_auth, a2a_service, config, projects
 
-# DNS-rebinding protection (FastMCP's default) validates the Host header against
-# a fixed allow-list (127.0.0.1/localhost only by default). Here the request
-# reaches uvicorn through the Tailscale Funnel with the public hostname's Host
-# header, so the default would 421 every real call. Disable it: the real auth
-# boundary is the bearer token gate below, and Host/Origin rebinding protection
-# guards browsers — not the CLI / Agent-SDK callers this bridge serves.
-_TRANSPORT_SECURITY = TransportSecuritySettings(enable_dns_rebinding_protection=False)
 
-server = FastMCP("claude-box", stateless_http=True, transport_security=_TRANSPORT_SECURITY)
+def _transport_security() -> TransportSecuritySettings:
+    """Build the DNS-rebinding / Host-header policy for the /mcp mount.
+
+    FastMCP's default validates the Host header against a fixed allow-list
+    (127.0.0.1/localhost). Behind the Tailscale Funnel the request arrives with
+    the public hostname's Host header, so leaving validation ON would 421 every
+    real call — but committing that hostname is undesirable (it was scrubbed for
+    public release).
+
+    So: when ``config.A2A_ALLOWED_HOSTS`` is SET (via ``POCKET_A2A_ALLOWED_HOSTS``)
+    enable Host validation for those hosts plus loopback; when UNSET keep the
+    historical behavior (validation OFF) so the Funnel works by default. The
+    bearer-token gate below is the primary auth boundary either way.
+    """
+    hosts = list(config.A2A_ALLOWED_HOSTS)
+    if not hosts:
+        return TransportSecuritySettings(enable_dns_rebinding_protection=False)
+    allowed = hosts + ["127.0.0.1", "localhost", "127.0.0.1:*", "localhost:*"]
+    return TransportSecuritySettings(
+        enable_dns_rebinding_protection=True,
+        allowed_hosts=allowed,
+    )
+
+
+server = FastMCP(
+    "claude-box", stateless_http=True, transport_security=_transport_security()
+)
 
 
 @server.tool()
@@ -55,6 +74,58 @@ def list_projects() -> dict:
         "projects": projects.list_projects(),
         "default": str(config.DEFAULT_PROJECT),
     }
+
+
+# --- session tools (thin adapters over a2a_service) ---------------------------
+
+@server.tool()
+def open_session(project: str | None = None, title: str | None = None,
+                 model: str | None = None) -> dict:
+    """Open a multi-turn session with this box's Claude Code.
+
+    Returns ``{"session_id": <int>}``. ``project`` must be one of the paths from
+    ``list_projects`` (omit to use the default). ``model`` is one of opus/sonnet/
+    haiku (omit for the account default). Follow with ``send`` + ``poll``.
+    """
+    return a2a_service.open(project=project, title=title, model=model, caller="mcp")
+
+
+@server.tool()
+def send(session_id: int, text: str) -> dict:
+    """Start a turn in the background and return immediately.
+
+    Returns ``{"status": "running"}``. If a turn is already running on this
+    session the prompt is NOT queued — returns ``{"status": "busy"}`` so you can
+    ``poll`` the active turn to completion before sending again.
+    """
+    return a2a_service.send(session_id, text)
+
+
+@server.tool()
+def poll(session_id: int, since: int | None = None) -> dict:
+    """Read incremental progress for a session via a cursor.
+
+    Returns ``{status, new_text, new_events, done, cursor}``. Pass the ``cursor``
+    from the previous poll as ``since`` to get only what's new (no duplicates).
+    ``done`` is true once the turn finishes; ``new_text`` is the assistant text in
+    this slice.
+    """
+    return a2a_service.poll(session_id, since=since)
+
+
+@server.tool()
+async def ask(task: str, project: str | None = None, model: str | None = None,
+              wait_seconds: int = 60) -> dict:
+    """Delegate a task and wait a bounded time for the answer (one-call common case).
+
+    Opens a session, sends ``task``, and polls until it finishes or ``wait_seconds``
+    elapses (clamped to a safe ceiling). If it finishes in time → ``{session_id,
+    status, reply}``; otherwise → ``{session_id, status: "running"}`` and you can
+    ``poll`` that session to completion in the background.
+    """
+    return await a2a_service.ask(
+        task, project=project, model=model, wait_seconds=wait_seconds
+    )
 
 
 def _extract_bearer(scope: Scope) -> str | None:

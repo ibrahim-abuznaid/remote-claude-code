@@ -19,8 +19,8 @@ from fastapi.staticfiles import StaticFiles
 from starlette.routing import Route
 
 from . import (
-    a2a_mcp, agent, auth, config, debugdump, digest, export, files, projects,
-    push, store,
+    a2a_mcp, a2a_service, agent, auth, config, debugdump, digest, export, files,
+    projects, push, store,
 )
 
 # Build the bearer-gated MCP ASGI app once at import time. This also lazily
@@ -53,7 +53,9 @@ app = FastAPI(
 # allows all methods, which Streamable HTTP (POST/GET/DELETE) needs.
 app.router.routes.append(Route("/mcp", endpoint=_mcp_app))
 
-ALLOWED_MODELS = {"opus", "sonnet", "haiku"}  # None / "" = account default
+# Canonical model allow-list lives in a2a_service so the A2A surface and the
+# Pocket REST endpoint validate identically (None / "" = account default).
+ALLOWED_MODELS = a2a_service.ALLOWED_MODELS
 
 
 # ---------- helpers ----------
