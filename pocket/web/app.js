@@ -240,9 +240,12 @@
     state.convs.forEach((c) => {
       const li = elem("li", "conv-item" + (c.id === state.convId ? " active" : ""));
       const badgeHtml = c.source === "a2a"
-        ? `<span class="conv-badge" title="${esc(c.caller || "")}">🔗 A2A</span>`
+        ? `<span class="conv-badge">🔗 A2A</span>`
         : "";
       li.innerHTML = `<span class="ct">${esc(c.title || "New chat")}</span>${badgeHtml}<span class="cx">✕</span>`;
+      if (c.source === "a2a" && c.caller) {
+        li.querySelector(".conv-badge").setAttribute("title", c.caller);
+      }
       li.querySelector(".ct").addEventListener("click", () => { openConv(c.id); closeDrawer(); });
       li.querySelector(".cx").addEventListener("click", async (e) => {
         e.stopPropagation();
