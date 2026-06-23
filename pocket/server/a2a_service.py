@@ -187,6 +187,82 @@ def _poll_fallback(session_id: int, conv: dict, start: int) -> dict:
 # ask
 # --------------------------------------------------------------------------
 
+def _derive_status(session_id: int) -> str:
+    """Derive the status string for a session consistently with poll/_poll_fallback.
+
+    Priority:
+    1. If a run is active in memory -> "running".
+    2. Last persisted assistant message's ``meta["status"]`` if present.
+    3. "idle" when there are no assistant messages at all (brand-new session).
+    """
+    if manager.is_active(session_id):
+        return "running"
+    messages = store.get_messages(session_id)
+    last_assistant = next(
+        (m for m in reversed(messages) if m["role"] == "assistant"), None
+    )
+    if last_assistant and isinstance(last_assistant.get("meta"), dict):
+        return last_assistant["meta"].get("status") or "done"
+    return "idle"
+
+
+# --------------------------------------------------------------------------
+# get_transcript
+# --------------------------------------------------------------------------
+
+def get_transcript(session_id: int) -> dict:
+    """Return the full ordered message history for a session.
+
+    Returns ``{"messages": [...]}``.  Each message has the same shape as
+    ``store.get_messages`` (role, content, meta, created_at, …).
+    Raises ``ValueError`` for an unknown session_id.
+    """
+    _require_conv(session_id)
+    return {"messages": store.get_messages(session_id)}
+
+
+# --------------------------------------------------------------------------
+# list_sessions
+# --------------------------------------------------------------------------
+
+def list_sessions() -> dict:
+    """Return all A2A sessions visible to this shared token.
+
+    Returns ``{"sessions": [{id, title, project, status, updated_at}, ...]}``.
+    Status is derived consistently with ``poll``/``_poll_fallback`` via
+    ``_derive_status``.  In v1 a single token covers all A2A sessions.
+    """
+    convs = store.list_a2a_conversations()
+    sessions = []
+    for conv in convs:
+        sessions.append({
+            "id": conv["id"],
+            "title": conv["title"],
+            "project": conv["project_path"],
+            "status": _derive_status(conv["id"]),
+            "updated_at": conv["updated_at"],
+        })
+    return {"sessions": sessions}
+
+
+# --------------------------------------------------------------------------
+# stop
+# --------------------------------------------------------------------------
+
+async def stop(session_id: int) -> dict:
+    """Interrupt an active run.
+
+    Returns ``{"stopped": True}`` if the run was interrupted,
+    ``{"stopped": False}`` if the session was idle or unknown (no raise).
+    Delegates to ``manager.stop`` which calls ``client.interrupt()``.
+    """
+    conv = store.get_conversation(session_id)
+    if not conv:
+        return {"stopped": False}
+    stopped = await manager.stop(session_id)
+    return {"stopped": stopped}
+
+
 async def ask(task: str, project: Optional[str] = None, model: Optional[str] = None,
               wait_seconds: float = 60) -> dict:
     """Compose open + send + a bounded poll loop for the one-call common case.

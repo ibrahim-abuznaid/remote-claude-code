@@ -114,6 +114,39 @@ def poll(session_id: int, since: int | None = None) -> dict:
 
 
 @server.tool()
+def get_transcript(session_id: int) -> dict:
+    """Retrieve the full ordered message history for a session.
+
+    Returns ``{"messages": [...]}``.  Each message has role, content, meta, and
+    created_at.  Useful for resuming work or inspecting what a prior turn did.
+    Raises an error for an unknown session_id.
+    """
+    return a2a_service.get_transcript(session_id)
+
+
+@server.tool()
+def list_sessions() -> dict:
+    """List all A2A sessions for this token.
+
+    Returns ``{"sessions": [{id, title, project, status, updated_at}, ...]}``.
+    ``status`` is one of ``running`` / ``done`` / ``error`` / ``stopped`` /
+    ``idle`` (brand-new session with no turns yet).  Use ``get_transcript`` on
+    any session to inspect its history, or ``send`` to continue it.
+    """
+    return a2a_service.list_sessions()
+
+
+@server.tool()
+async def stop_session(session_id: int) -> dict:
+    """Interrupt an in-progress turn.
+
+    Returns ``{"stopped": true}`` if the run was interrupted, ``{"stopped":
+    false}`` if the session was already idle or the id is unknown (no error).
+    """
+    return await a2a_service.stop(session_id)
+
+
+@server.tool()
 async def ask(task: str, project: str | None = None, model: str | None = None,
               wait_seconds: int = 60) -> dict:
     """Delegate a task and wait a bounded time for the answer (one-call common case).

@@ -60,6 +60,14 @@ class FakeManager:
         self.start_calls.append((conv_id, prompt, images, q))
         return run
 
+    async def stop(self, conv_id):
+        """Async stop: returns True if conv was running, False otherwise."""
+        r = self.runs.get(conv_id)
+        if r and r.status == "running":
+            r.status = "stopped"
+            return True
+        return False
+
 
 @pytest.fixture
 def svc(tmp_path, monkeypatch):
@@ -350,3 +358,167 @@ def test_a2a_run_safety_denies_catastrophic_and_audits(svc, monkeypatch):
     ))
     assert out2 == {}
     assert store.list_audit(conv_id=sid)[0]["decision"] == "allow"
+
+
+# --------------------------------------------------------------------------
+# get_transcript
+# --------------------------------------------------------------------------
+
+def test_get_transcript_returns_ordered_history(svc):
+    service, mgr, proj = svc
+    sid = service.open()["session_id"]
+    store.add_message(sid, "user", "hello")
+    store.add_message(sid, "assistant", "world", meta={"status": "done"})
+    result = service.get_transcript(sid)
+    assert "messages" in result
+    msgs = result["messages"]
+    assert len(msgs) == 2
+    assert msgs[0]["role"] == "user"
+    assert msgs[0]["content"] == "hello"
+    assert msgs[1]["role"] == "assistant"
+    assert msgs[1]["content"] == "world"
+    # meta is deserialized (not a raw JSON string)
+    assert msgs[1]["meta"] == {"status": "done"}
+
+
+def test_get_transcript_unknown_session_raises(svc):
+    service, mgr, proj = svc
+    with pytest.raises(ValueError):
+        service.get_transcript(99999)
+
+
+def test_get_transcript_empty_session(svc):
+    service, mgr, proj = svc
+    sid = service.open()["session_id"]
+    result = service.get_transcript(sid)
+    assert result == {"messages": []}
+
+
+# --------------------------------------------------------------------------
+# list_sessions
+# --------------------------------------------------------------------------
+
+def test_list_sessions_returns_only_a2a_sources(svc):
+    service, mgr, proj = svc
+    # Create two A2A sessions and one Pocket session.
+    sid1 = service.open(title="A2A one")["session_id"]
+    sid2 = service.open(title="A2A two")["session_id"]
+    store.create_conversation(proj, title="Pocket chat", source="pocket")
+
+    result = service.list_sessions()
+    assert "sessions" in result
+    ids = {s["id"] for s in result["sessions"]}
+    assert sid1 in ids
+    assert sid2 in ids
+    # The pocket conversation must NOT appear.
+    pocket_id = store.list_conversations(source="pocket")[0]["id"]
+    assert pocket_id not in ids
+
+
+def test_list_sessions_fields_shape(svc):
+    service, mgr, proj = svc
+    sid = service.open(title="My task")["session_id"]
+    result = service.list_sessions()
+    s = next(x for x in result["sessions"] if x["id"] == sid)
+    assert s["title"] == "My task"
+    assert s["project"] == proj   # project_path -> project
+    assert "status" in s
+    assert "updated_at" in s
+
+
+def test_list_sessions_status_running(svc):
+    """A session with an active run reports status='running'."""
+    service, mgr, proj = svc
+    sid = service.open()["session_id"]
+    service.send(sid, "go")
+    # mgr has a running FakeRun now.
+    result = service.list_sessions()
+    s = next(x for x in result["sessions"] if x["id"] == sid)
+    assert s["status"] == "running"
+
+
+def test_list_sessions_status_from_last_assistant_message(svc):
+    """A finished session (no active run, assistant message with meta) reports persisted status."""
+    service, mgr, proj = svc
+    sid = service.open()["session_id"]
+    store.add_message(sid, "assistant", "reply", meta={"status": "done"})
+    result = service.list_sessions()
+    s = next(x for x in result["sessions"] if x["id"] == sid)
+    assert s["status"] == "done"
+
+
+def test_list_sessions_status_idle_when_no_messages(svc):
+    """A brand-new session with no messages and no active run reports 'idle'."""
+    service, mgr, proj = svc
+    sid = service.open()["session_id"]
+    result = service.list_sessions()
+    s = next(x for x in result["sessions"] if x["id"] == sid)
+    assert s["status"] == "idle"
+
+
+# --------------------------------------------------------------------------
+# stop
+# --------------------------------------------------------------------------
+
+def test_stop_active_run_returns_stopped_true(svc):
+    service, mgr, proj = svc
+    sid = service.open()["session_id"]
+    service.send(sid, "go")
+    assert mgr.is_active(sid)
+    result = run(service.stop(sid))
+    assert result == {"stopped": True}
+    assert not mgr.is_active(sid)
+
+
+def test_stop_idle_session_returns_stopped_false(svc):
+    service, mgr, proj = svc
+    sid = service.open()["session_id"]
+    # No send, no active run.
+    result = run(service.stop(sid))
+    assert result == {"stopped": False}
+
+
+def test_stop_unknown_session_returns_stopped_false_no_raise(svc):
+    """stop() on an unknown conv_id must NOT raise; returns {"stopped": False}."""
+    service, mgr, proj = svc
+    result = run(service.stop(99999))
+    assert result == {"stopped": False}
+
+
+# --------------------------------------------------------------------------
+# resume path — second send reuses same conv_id + stored claude_session_id
+# --------------------------------------------------------------------------
+
+def test_second_send_reuses_conv_id_and_session_id(svc):
+    """A second send to an existing session creates no new conversation.
+
+    Prove the resume path:
+    1. open() + send() → conv_id N is created.
+    2. Store the claude_session_id on conv N (simulates agent._execute writing it back).
+    3. The conv is no longer active (FakeRun finished).
+    4. A second send() against the same session_id reuses conv N (no new row).
+    5. manager._execute would read conv["claude_session_id"] and pass it as resume=.
+       We verify the stored value is still there (the service doesn't clear it).
+    """
+    service, mgr, proj = svc
+    sid = service.open()["session_id"]
+    service.send(sid, "first prompt")
+    # Simulate the agent writing back its session id (done by _execute in prod).
+    fake_claude_sid = "abc-123-claude-session"
+    store.set_session_id(sid, fake_claude_sid)
+    # Finish the run so is_active returns False.
+    mgr.runs[sid].finish("done")
+
+    before_conv_count = len(store.list_conversations())
+    service.send(sid, "second prompt")
+    after_conv_count = len(store.list_conversations())
+
+    # No new conversation was created.
+    assert after_conv_count == before_conv_count
+    # The stored claude_session_id is still the same (service doesn't erase it).
+    conv = store.get_conversation(sid)
+    assert conv["claude_session_id"] == fake_claude_sid
+    # A second start_call was made for the same conv_id.
+    second_call = mgr.start_calls[-1]
+    assert second_call[0] == sid
+    assert second_call[1] == "second prompt"

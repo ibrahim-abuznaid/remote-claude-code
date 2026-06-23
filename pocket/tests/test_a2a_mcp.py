@@ -166,6 +166,64 @@ def test_mcp_exposes_new_session_tools(mcp_env):
     assert pj["done"] is True
 
 
+async def _call_continuity_tools(app, token):
+    """Exercise get_transcript, list_sessions, and stop_session through MCP."""
+    from mcp.client.session import ClientSession
+    from mcp.client.streamable_http import streamable_http_client
+
+    async with app.router.lifespan_context(app):
+        async with _asgi_http_client(app, token) as http_client:
+            async with streamable_http_client(
+                "http://testserver/mcp", http_client=http_client,
+            ) as (read, write, _):
+                async with ClientSession(read, write) as session:
+                    await session.initialize()
+                    tools = await session.list_tools()
+
+                    # Open an A2A session and get its id.
+                    opened = await session.call_tool("open_session", {"title": "007 test"})
+                    sid = json.loads(opened.content[0].text)["session_id"]
+
+                    # get_transcript on a fresh session returns an empty list.
+                    transcript = await session.call_tool("get_transcript", {"session_id": sid})
+                    # list_sessions must include the new session.
+                    listing = await session.call_tool("list_sessions", {})
+                    # stop_session on an idle session returns stopped:false.
+                    stopped = await session.call_tool("stop_session", {"session_id": sid})
+
+                    return tools, sid, transcript, listing, stopped
+
+
+def test_mcp_exposes_continuity_tools(mcp_env):
+    app, token = mcp_env
+    tools, sid, transcript, listing, stopped = anyio.run(_call_continuity_tools, app, token)
+
+    names = {t.name for t in tools.tools}
+    assert {"get_transcript", "list_sessions", "stop_session"} <= names
+
+    # get_transcript: fresh session -> empty messages list.
+    tj = json.loads(transcript.content[0].text)
+    assert transcript.isError is False
+    assert tj == {"messages": []}
+
+    # list_sessions: our new session appears in the result.
+    lj = json.loads(listing.content[0].text)
+    assert listing.isError is False
+    assert "sessions" in lj
+    ids = [s["id"] for s in lj["sessions"]]
+    assert sid in ids
+    s = next(x for x in lj["sessions"] if x["id"] == sid)
+    assert s["title"] == "007 test"
+    assert "project" in s
+    assert "status" in s
+    assert "updated_at" in s
+
+    # stop_session on idle returns stopped:false without error.
+    sj = json.loads(stopped.content[0].text)
+    assert stopped.isError is False
+    assert sj == {"stopped": False}
+
+
 # ---------- Host-header allow-list wiring (DNS-rebinding hardening) ----------
 
 def test_transport_security_disabled_when_no_allowed_hosts(monkeypatch):
