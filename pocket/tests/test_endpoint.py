@@ -87,3 +87,35 @@ def test_files_raw_serves_bytes(client, tmp_path):
     r = client.get(f"/api/files/raw?path={f}")
     assert r.status_code == 200
     assert r.content == b"\x00\x01rawbytes"
+
+
+# ---------- conversations source/caller payload (issue 008) ----------
+
+def test_conv_list_exposes_source_and_caller(client, tmp_path):
+    """
+    /api/conversations must include 'source' and 'caller' in each conversation
+    dict — the frontend badge logic depends on this being unfiltered.
+    """
+    proj = str(tmp_path)
+    # pocket conversation (default source)
+    pocket_id = store.create_conversation(proj, title="Pocket chat")
+    # A2A conversation with a caller
+    a2a_id = store.create_conversation(proj, title="Agent task", source="a2a", caller="remote-agent-v1")
+
+    r = client.get(f"/api/conversations?project={proj}")
+    assert r.status_code == 200
+    convs = {c["id"]: c for c in r.json()["conversations"]}
+
+    # Both conversations are returned (no source-based filtering)
+    assert pocket_id in convs
+    assert a2a_id in convs
+
+    # pocket conversation has source='pocket' and caller=None
+    pc = convs[pocket_id]
+    assert pc["source"] == "pocket"
+    assert pc["caller"] is None
+
+    # A2A conversation has source='a2a' and caller set
+    ac = convs[a2a_id]
+    assert ac["source"] == "a2a"
+    assert ac["caller"] == "remote-agent-v1"
